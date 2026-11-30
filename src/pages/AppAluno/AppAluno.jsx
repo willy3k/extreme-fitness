@@ -1,0 +1,405 @@
+import './app.css';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DIRECT } from '../../lib/dados.js';
+import * as api from './exemplo.js';
+
+// ---------- utilidades ----------
+const CAMINHOS = {
+  casa: <><path d="M3 11l9-8 9 8" /><path d="M5 10v10h14V10" /></>,
+  agenda: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></>,
+  haltere: <path d="M6 7v10M3 9v6M18 7v10M21 9v6M6 12h12" />,
+  trofeu: <><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z" /><path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3" /></>,
+  pessoa: <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>,
+  sino: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></>,
+  whats: <path d="M21 12a9 9 0 0 1-13.5 7.8L3 21l1.2-4.5A9 9 0 1 1 21 12z" />,
+  qr: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h1M20 14h1" /></>,
+  esquerda: <path d="M15 18l-6-6 6-6" />,
+  direita: <path d="M9 18l6-6-6-6" />,
+  coracao: <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z" />,
+  vazio: <><circle cx="12" cy="12" r="8" /><path d="M6 18L18 6" /></>,
+};
+const Icone = ({ nome }) => <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">{CAMINHOS[nome]}</svg>;
+
+const num = (n, casas = 1) => Number(n).toLocaleString('pt-BR', { maximumFractionDigits: casas });
+const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const deIso = (iso) => { const [a, m, d] = iso.split('-').map(Number); return new Date(a, m - 1, d); };
+const dataCurta = (iso) => deIso(iso.slice(0, 10)).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+const DIAS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+const Barra = ({ pct, ...resto }) => <div className="barra-progresso" {...resto}><span style={{ width: `${pct}%` }} /></div>;
+
+// Carrega dados de uma função assíncrona; recarrega quando "chave" muda.
+function useDados(carregar, chave) {
+  const [estado, setEstado] = useState({ dados: undefined, erro: null }); // undefined = carregando
+  const [versao, setVersao] = useState(0);
+  useEffect(() => {
+    let ativo = true;
+    setEstado({ dados: undefined, erro: null });
+    carregar().then((dados) => ativo && setEstado({ dados, erro: null }), (erro) => ativo && setEstado({ dados: undefined, erro }));
+    return () => { ativo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chave, versao]);
+  return { ...estado, recarregar: () => setVersao((v) => v + 1) };
+}
+
+function Carregando({ erro, recarregar }) {
+  if (!erro) return <p className="suave carregando">Carregando…</p>;
+  return <div className="erro-tela"><p>{erro.message || 'Algo deu errado.'}</p><button type="button" className="botao-app" onClick={recarregar}>Tentar de novo</button></div>;
+}
+
+// ---------- telas ----------
+const local = { curtidas: new Set(), feitos: new Set(), recordesNovos: {} }; // estado do esboço, só neste aparelho
+
+function Inicio() {
+  const { dados, erro, recarregar } = useDados(() => Promise.all([api.perfil(), api.timeline()]), 'inicio');
+  const [, forcar] = useState(0);
+  if (!dados) return <Carregando erro={erro} recarregar={recarregar} />;
+  const [perfil, posts] = dados;
+  const meta = 20;
+  const curtir = (id) => { if (local.curtidas.has(id)) local.curtidas.delete(id); else local.curtidas.add(id); forcar((n) => n + 1); };
+  return (
+    <>
+      <section className="cartao boas-vindas">
+        <p className="suave">Olá, {perfil.nome.split(' ')[0]}!</p>
+        <strong>{perfil.treinosNoMes} treinos este mês</strong>
+        <Barra pct={Math.min(100, Math.round((perfil.treinosNoMes / meta) * 100))} role="progressbar" aria-valuemin={0} aria-valuemax={meta} aria-valuenow={perfil.treinosNoMes} aria-label="Meta de treinos do mês" />
+        <p className="suave">Meta do mês: faltam {Math.max(0, meta - perfil.treinosNoMes)} treinos para chegar a {meta}.</p>
+      </section>
+      <h2 className="titulo-secao">Mural da academia</h2>
+      {posts.map((p) => (
+        <article className="cartao post" key={p.id}>
+          <div className="post-topo">
+            <div className="post-logo" aria-hidden="true">X</div>
+            <div><p className="post-autor">{p.autor}</p><p className="suave">{new Date(p.data).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}</p></div>
+          </div>
+          <h3>{p.titulo}</h3>
+          <p>{p.texto}</p>
+          <div className="post-acoes"><button type="button" aria-pressed={local.curtidas.has(p.id)} onClick={() => curtir(p.id)}><Icone nome="coracao" />Curtir</button></div>
+        </article>
+      ))}
+    </>
+  );
+}
+
+function Agenda({ param, avisar }) {
+  const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+  const sel = param && /^\d{4}-\d{2}-\d{2}$/.test(param) ? deIso(param) : hoje;
+  const iso = isoLocal(sel);
+  const { dados: aulas, erro, recarregar } = useDados(() => api.agenda(iso), iso);
+  const [ocupado, setOcupado] = useState('');
+
+  const inicioSemana = new Date(sel); inicioSemana.setDate(sel.getDate() - sel.getDay());
+  const pular = (dias) => { const d = new Date(sel); d.setDate(d.getDate() + dias); return `#/agenda/${isoLocal(d)}`; };
+  const passou = sel < hoje;
+
+  async function alternar(aula) {
+    setOcupado(aula.id);
+    const r = await (aula.reservada ? api.cancelar(aula.id) : api.reservar(aula.id));
+    setOcupado('');
+    avisar(r.ok ? (aula.reservada ? 'Reserva cancelada.' : `Vaga reservada: ${aula.nome} às ${aula.inicio}.`) : r.motivo);
+    recarregar();
+  }
+
+  return (
+    <>
+      <div className="semana-topo">
+        <a className="icone-botao" href={pular(-7)} aria-label="Semana anterior"><Icone nome="esquerda" /></a>
+        <h2>{sel.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</h2>
+        <a className="icone-botao" href={pular(7)} aria-label="Próxima semana"><Icone nome="direita" /></a>
+      </div>
+      <div className="semana">
+        {Array.from({ length: 7 }, (_, i) => {
+          const d = new Date(inicioSemana); d.setDate(inicioSemana.getDate() + i);
+          const classes = ['dia', d.getTime() === hoje.getTime() && 'hoje', d < hoje && 'passado'].filter(Boolean).join(' ');
+          return (
+            <a key={i} className={classes} href={`#/agenda/${isoLocal(d)}`} aria-current={d.getTime() === sel.getTime() ? 'date' : undefined}
+              aria-label={d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}>
+              <small>{DIAS[i]}</small><span>{d.getDate()}</span>
+            </a>
+          );
+        })}
+      </div>
+      {!aulas ? <Carregando erro={erro} recarregar={recarregar} /> : aulas.length === 0 ? (
+        <div className="descanso"><Icone nome="vazio" /><strong>Dia de descanso!</strong>Este dia não tem aulas coletivas.</div>
+      ) : aulas.map((a) => {
+        const lotada = a.ocupadas >= a.vagas && !a.reservada;
+        const rotulo = passou ? 'Encerrada' : a.reservada ? 'Cancelar' : lotada ? 'Lotada' : 'Reservar';
+        return (
+          <article className="cartao aula" key={a.id}>
+            <div className="aula-hora">{a.inicio}<small>{a.fim}</small></div>
+            <div>
+              <h3>{a.nome}</h3>
+              <p className="suave">{a.professor}</p>
+              <Barra pct={Math.round((a.ocupadas / a.vagas) * 100)} aria-hidden="true" />
+              <p className="suave">{a.ocupadas}/{a.vagas} vagas{a.reservada ? ' · você vai' : ''}</p>
+            </div>
+            <button type="button" className={`botao-app${a.reservada ? ' botao-app-contorno' : ''}`} disabled={passou || lotada || ocupado === a.id}
+              aria-label={`${rotulo} ${a.nome} às ${a.inicio}`} onClick={() => alternar(a)}>{rotulo}</button>
+          </article>
+        );
+      })}
+    </>
+  );
+}
+
+function Treino({ avisar }) {
+  const { dados: treino, erro, recarregar } = useDados(api.treino, 'treino');
+  const [feitos, setFeitos] = useState(() => new Set(local.feitos));
+  if (!treino) return <Carregando erro={erro} recarregar={recarregar} />;
+  const total = treino.exercicios.length;
+  const qtd = treino.exercicios.filter((e) => feitos.has(e.nome)).length;
+  const marcar = (nome, sim) => { const n = new Set(feitos); if (sim) n.add(nome); else n.delete(nome); local.feitos = n; setFeitos(n); };
+  return (
+    <>
+      <section className="cartao">
+        <h3>{treino.nome}</h3>
+        <p className="suave">{qtd} de {total} exercícios</p>
+        <Barra pct={(qtd / total) * 100} aria-hidden="true" />
+      </section>
+      {treino.exercicios.map((ex, i) => (
+        <label className={`cartao exercicio${feitos.has(ex.nome) ? ' feito' : ''}`} htmlFor={`ex-${i}`} key={ex.nome}>
+          <input type="checkbox" id={`ex-${i}`} checked={feitos.has(ex.nome)} onChange={(e) => marcar(ex.nome, e.target.checked)} />
+          <div>
+            <h3>{ex.nome}</h3>
+            <div className="chips">
+              <span className="chip">{ex.series} séries</span><span className="chip">{ex.repeticoes} reps</span>
+              <span className="chip">{ex.carga}</span><span className="chip">descanso {ex.descanso}</span>
+            </div>
+          </div>
+        </label>
+      ))}
+      <button type="button" className="botao-app botao-app-largo" disabled={qtd < total} onClick={() => avisar('Treino concluído! Bom trabalho.')}>Concluir treino</button>
+    </>
+  );
+}
+
+function Grafico({ historico, unidade }) {
+  const L = 320, A = 150, M = 28;
+  const valores = historico.map((p) => p.valor);
+  const min = Math.min(...valores), max = Math.max(...valores), faixa = max - min || 1;
+  const x = (i) => M + (i * (L - 2 * M)) / Math.max(1, historico.length - 1);
+  const y = (v) => A - M - ((v - min) / faixa) * (A - 2 * M);
+  return (
+    <svg className="grafico" viewBox={`0 0 ${L} ${A}`} role="img" aria-label={`Evolução: de ${num(valores[0])} para ${num(valores.at(-1))} ${unidade}`}>
+      <polyline points={historico.map((p, i) => `${x(i)},${y(p.valor)}`).join(' ')} />
+      {historico.map((p, i) => (
+        <g key={`${p.data}-${i}`}><circle cx={x(i)} cy={y(p.valor)} r="5" /><text x={x(i)} y={y(p.valor) - 12} textAnchor="middle">{num(p.valor)}</text></g>
+      ))}
+    </svg>
+  );
+}
+
+function Recorde({ id, avisar, definirTitulo }) {
+  const { dados: r, erro, recarregar } = useDados(() => api.recorde(id), id);
+  const [, forcar] = useState(0);
+  useEffect(() => { if (r) definirTitulo(r.nome); }, [r, definirTitulo]);
+  if (r === null) return <p className="suave">Exercício não encontrado. <a href="#/recordes">Voltar</a></p>;
+  if (!r) return <Carregando erro={erro} recarregar={recarregar} />;
+  const historico = [...r.historico, ...(local.recordesNovos[id] || [])].sort((a, b) => a.data.localeCompare(b.data));
+  const valores = historico.map((p) => p.valor);
+  const melhor = r.menorEMelhor ? Math.min(...valores) : Math.max(...valores);
+  const hoje = isoLocal(new Date());
+  const registrar = (e) => {
+    e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
+    const f = new FormData(e.currentTarget);
+    (local.recordesNovos[id] ||= []).push({ data: f.get('data'), valor: Number(f.get('valor')) });
+    avisar('Registrado! (esboço: fica só neste aparelho)');
+    e.currentTarget.reset();
+    forcar((n) => n + 1);
+  };
+  return (
+    <>
+      <a className="voltar" href="#/recordes"><Icone nome="esquerda" />Recordes</a>
+      <section className="cartao">
+        <p className="suave">{r.grupo}</p>
+        <p className="recorde-melhor">{num(melhor)} <small>{r.unidade}</small></p>
+        <p className="suave">{r.menorEMelhor ? 'Melhor tempo' : 'Melhor marca'}</p>
+        <Grafico historico={historico} unidade={r.unidade} />
+      </section>
+      <h2 className="titulo-secao">Novo recorde</h2>
+      <section className="cartao">
+        <form className="form-recorde" onSubmit={registrar}>
+          <label htmlFor="novo-valor">Valor ({r.unidade})<input type="number" inputMode="decimal" step="any" min="0" required id="novo-valor" name="valor" /></label>
+          <label htmlFor="nova-data">Data<input type="date" required id="nova-data" name="data" defaultValue={hoje} max={hoje} /></label>
+          <button type="submit" className="botao-app">Registrar</button>
+        </form>
+      </section>
+      <h2 className="titulo-secao">Histórico</h2>
+      <section className="cartao">
+        <ul className="historico">{[...historico].reverse().map((p, i) => <li key={`${p.data}-${i}`}><span>{dataCurta(p.data)}</span><strong>{num(p.valor)} {r.unidade}</strong></li>)}</ul>
+      </section>
+    </>
+  );
+}
+
+function Recordes() {
+  const { dados: lista, erro, recarregar } = useDados(api.recordes, 'recordes');
+  const [busca, setBusca] = useState('');
+  const [grupo, setGrupo] = useState('');
+  if (!lista) return <Carregando erro={erro} recarregar={recarregar} />;
+  const grupos = [...new Set(lista.map((r) => r.grupo))];
+  const termo = busca.trim().toLowerCase();
+  const itens = lista.filter((r) => (!grupo || r.grupo === grupo) && r.nome.toLowerCase().includes(termo));
+  return (
+    <>
+      <div className="filtros">
+        <label htmlFor="busca">Pesquisar por nome<input type="search" id="busca" autoComplete="off" value={busca} onChange={(e) => setBusca(e.target.value)} /></label>
+        <label htmlFor="grupo">Grupo<select id="grupo" value={grupo} onChange={(e) => setGrupo(e.target.value)}><option value="">Todos</option>{grupos.map((g) => <option key={g} value={g}>{g}</option>)}</select></label>
+      </div>
+      <ul className="lista-recordes">
+        {itens.length ? itens.map((r) => (
+          <li key={r.id}><a href={`#/recordes/${r.id}`}><strong>{r.nome}</strong><span className="valor">{num(r.melhor)} {r.unidade}<Icone nome="direita" /></span></a></li>
+        )) : <li className="vazio-texto">Nenhum exercício encontrado.</li>}
+      </ul>
+    </>
+  );
+}
+
+function Perfil() {
+  const { dados: p, erro, recarregar } = useDados(api.perfil, 'perfil');
+  const [instalar, setInstalar] = useState(null);
+  useEffect(() => {
+    const guardar = (e) => { e.preventDefault(); setInstalar(e); };
+    addEventListener('beforeinstallprompt', guardar);
+    return () => removeEventListener('beforeinstallprompt', guardar);
+  }, []);
+  if (!p) return <Carregando erro={erro} recarregar={recarregar} />;
+  const iniciais = p.nome.split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase();
+  return (
+    <>
+      <section className="cartao">
+        <div className="perfil-cabeca"><div className="avatar" aria-hidden="true">{iniciais}</div><div><h3>{p.nome}</h3><p className="suave">{p.plano}</p></div></div>
+        <div className="grade-info">
+          <div><p className="suave">Situação</p><strong className="status-ok">{p.situacao}</strong></div>
+          <div><p className="suave">Vencimento</p><strong>{dataCurta(p.vencimento)}</strong></div>
+          <div><p className="suave">Treinos no mês</p><strong>{p.treinosNoMes}</strong></div>
+          <div><p className="suave">Peso atual</p><strong>{num(p.avaliacoes[0].peso)} kg</strong></div>
+        </div>
+      </section>
+      <h2 className="titulo-secao">Avaliações físicas</h2>
+      <section className="cartao">
+        <table className="tabela-app">
+          <thead><tr><th scope="col">Data</th><th scope="col">Peso</th><th scope="col">% gordura</th><th scope="col">Massa magra</th></tr></thead>
+          <tbody>{p.avaliacoes.map((a) => <tr key={a.data}><td>{dataCurta(a.data)}</td><td>{num(a.peso)} kg</td><td>{num(a.gordura)}%</td><td>{num(a.massaMagra)} kg</td></tr>)}</tbody>
+        </table>
+      </section>
+      {instalar && <button type="button" className="botao-app botao-app-largo" onClick={async () => { await instalar.prompt(); setInstalar(null); }}>Instalar o app na tela inicial</button>}
+    </>
+  );
+}
+
+// ---------- check-in ----------
+// shortcut: desenho "estilo QR" a partir do código, só para o esboço; o app real usa o formato que a catraca exigir.
+function desenharCodigo(canvas, codigo) {
+  const n = 25, ctx = canvas.getContext('2d'), t = canvas.width / n;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.width); ctx.fillStyle = '#000';
+  let semente = 0;
+  for (const c of codigo) semente = (semente * 33 + c.charCodeAt(0)) >>> 0;
+  const aleatorio = () => ((semente = (semente * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  const olho = (x, y) => x >= 0 && x < 7 && y >= 0 && y < 7;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const canto = [[x, y], [x - (n - 7), y], [x, y - (n - 7)]].find(([a, b]) => olho(a, b));
+    let preto;
+    if (canto) { const [a, b] = canto; preto = a === 0 || a === 6 || b === 0 || b === 6 || (a >= 2 && a <= 4 && b >= 2 && b <= 4); }
+    else if ((x < 8 && y < 8) || (x > n - 9 && y < 8) || (x < 8 && y > n - 9)) preto = false;
+    else preto = aleatorio() > 0.5;
+    if (preto) ctx.fillRect(x * t, y * t, t, t);
+  }
+}
+
+function Checkin({ aberto, fechar }) {
+  const dialogo = useRef(null);
+  const canvas = useRef(null);
+  const [texto, setTexto] = useState('');
+  const [expira, setExpira] = useState(0);
+
+  const gerar = useCallback(async () => {
+    setTexto('Gerando…');
+    const { codigo, expiraEm } = await api.checkin();
+    desenharCodigo(canvas.current, codigo);
+    setExpira(expiraEm);
+  }, []);
+
+  useEffect(() => {
+    const d = dialogo.current;
+    if (aberto && !d.open) { d.showModal(); gerar(); }
+    if (!aberto && d.open) d.close();
+  }, [aberto, gerar]);
+
+  useEffect(() => {
+    if (!expira) return undefined;
+    const tic = () => { const s = Math.max(0, Math.round((expira - Date.now()) / 1000)); setTexto(s > 0 ? `Válido por ${s} s` : 'Expirou. Gere outro.'); return s; };
+    tic();
+    const id = setInterval(() => { if (tic() === 0) clearInterval(id); }, 1000);
+    return () => clearInterval(id);
+  }, [expira]);
+
+  return (
+    <dialog className="modal" ref={dialogo} aria-labelledby="checkin-titulo" onClose={() => { setExpira(0); fechar(); }}>
+      <h2 id="checkin-titulo">Check-in</h2>
+      <p>Aproxime este código do leitor da catraca.</p>
+      <canvas ref={canvas} width="220" height="220" aria-label="Código de check-in" />
+      <p className="checkin-tempo" aria-live="polite">{texto}</p>
+      <p className="esboco">Esboço: o código real vem do sistema da catraca.</p>
+      <div className="modal-acoes">
+        <button className="botao-app botao-app-contorno" type="button" onClick={gerar}>Gerar outro</button>
+        <button className="botao-app" type="button" onClick={() => dialogo.current.close()}>Fechar</button>
+      </div>
+    </dialog>
+  );
+}
+
+// ---------- casca do app ----------
+const TELAS = { inicio: 'Início', agenda: 'Agenda', treino: 'Treino', recordes: 'Recordes pessoais', perfil: 'Perfil' };
+const ABAS = [['inicio', 'casa', 'Início'], ['agenda', 'agenda', 'Agenda'], ['treino', 'haltere', 'Treino'], ['recordes', 'trofeu', 'Recordes'], ['perfil', 'pessoa', 'Perfil']];
+const lerHash = () => { const [nome, param] = location.hash.replace(/^#\/?/, '').split('/'); return { rota: TELAS[nome] ? nome : 'inicio', param: param ? decodeURIComponent(param) : undefined }; };
+
+export default function AppAluno() {
+  const [{ rota, param }, setLocal] = useState(lerHash);
+  const [titulo, setTitulo] = useState(TELAS[rota]);
+  const [aviso, setAviso] = useState('');
+  const [checkin, setCheckin] = useState(false);
+  const tela = useRef(null);
+
+  useEffect(() => {
+    const mudou = () => setLocal(lerHash());
+    addEventListener('hashchange', mudou);
+    return () => removeEventListener('hashchange', mudou);
+  }, []);
+  useEffect(() => { setTitulo(TELAS[rota]); tela.current?.scrollTo?.(0, 0); }, [rota, param]);
+  useEffect(() => { document.title = `${titulo} · Xtreme Fitness`; }, [titulo]);
+  useEffect(() => { if (!aviso) return undefined; const id = setTimeout(() => setAviso(''), 2600); return () => clearTimeout(id); }, [aviso]);
+
+  const props = { param, avisar: setAviso, definirTitulo: setTitulo };
+  let conteudo;
+  if (rota === 'agenda') conteudo = <Agenda key={param} {...props} />;
+  else if (rota === 'treino') conteudo = <Treino {...props} />;
+  else if (rota === 'recordes') conteudo = param ? <Recorde key={param} id={param} {...props} /> : <Recordes />;
+  else if (rota === 'perfil') conteudo = <Perfil />;
+  else conteudo = <Inicio />;
+
+  return (
+    <>
+      <div className="app">
+        <header className="barra">
+          <button className="avatar" type="button" aria-label="Meu perfil" onClick={() => { location.hash = '#/perfil'; }}>AE</button>
+          <h1 className="barra-titulo">{titulo}</h1>
+          <div className="barra-icones">
+            <a className="icone-botao" href={DIRECT} target="_blank" rel="noopener noreferrer" aria-label="Falar com a academia no direct do Instagram"><Icone nome="whats" /></a>
+            <button className="icone-botao" type="button" aria-label="Avisos, 1 novo"><Icone nome="sino" /><span className="bolinha" aria-hidden="true" /></button>
+          </div>
+        </header>
+        <p className="faixa-esboco">Projeto conceito · dados de exemplo</p>
+        <main className="tela" ref={tela} tabIndex={-1}>{conteudo}</main>
+        <button className="fab" type="button" aria-label="Fazer check-in na catraca" onClick={() => setCheckin(true)}><Icone nome="qr" /></button>
+        <nav className="abas" aria-label="Seções do app">
+          {ABAS.map(([id, ic, nome]) => (
+            <a key={id} href={`#/${id}`} aria-current={rota === id ? 'page' : undefined}><Icone nome={ic} /><span>{nome}</span></a>
+          ))}
+        </nav>
+      </div>
+      <Checkin aberto={checkin} fechar={() => setCheckin(false)} />
+      {aviso && <div className="aviso" role="status">{aviso}</div>}
+    </>
+  );
+}
