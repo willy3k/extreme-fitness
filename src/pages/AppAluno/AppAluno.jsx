@@ -1,7 +1,8 @@
 import './app.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DIRECT } from '../../lib/dados.js';
-import * as api from './exemplo.js';
+import { DIRECT, UNIDADES } from '../../lib/dados.js';
+import { supabase } from '../../lib/supabase.js';
+import * as api from './apiSupabase.js';
 
 // ---------- utilidades ----------
 const CAMINHOS = {
@@ -23,7 +24,8 @@ const Icone = ({ nome }) => <svg className="ic" viewBox="0 0 24 24" aria-hidden=
 const num = (n, casas = 1) => Number(n).toLocaleString('pt-BR', { maximumFractionDigits: casas });
 const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const deIso = (iso) => { const [a, m, d] = iso.split('-').map(Number); return new Date(a, m - 1, d); };
-const dataCurta = (iso) => deIso(iso.slice(0, 10)).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+const dataCurta = (iso) => iso ? deIso(iso.slice(0, 10)).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—';
+const unidadeDe = (id) => UNIDADES.find((unidade) => unidade.id === id)?.nome || id;
 const DIAS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 const Barra = ({ pct, ...resto }) => <div className="barra-progresso" {...resto}><span style={{ width: `${pct}%` }} /></div>;
 
@@ -47,15 +49,23 @@ function Carregando({ erro, recarregar }) {
 }
 
 // ---------- telas ----------
-const local = { curtidas: new Set(), feitos: new Set(), recordesNovos: {} }; // estado do esboço, só neste aparelho
-
-function Inicio() {
+function Inicio({ avisar }) {
   const { dados, erro, recarregar } = useDados(() => Promise.all([api.perfil(), api.timeline()]), 'inicio');
-  const [, forcar] = useState(0);
+  const [curtindo, setCurtindo] = useState(null);
   if (!dados) return <Carregando erro={erro} recarregar={recarregar} />;
   const [perfil, posts] = dados;
   const meta = 20;
-  const curtir = (id) => { if (local.curtidas.has(id)) local.curtidas.delete(id); else local.curtidas.add(id); forcar((n) => n + 1); };
+  const curtir = async (post) => {
+    setCurtindo(post.id);
+    try {
+      await api.definirCurtida(post.id, !post.curtido);
+      recarregar();
+    } catch (falha) {
+      avisar(falha.message || 'Não foi possível registrar a curtida.');
+    } finally {
+      setCurtindo(null);
+    }
+  };
   return (
     <>
       <section className="cartao boas-vindas">
@@ -73,7 +83,7 @@ function Inicio() {
           </div>
           <h3>{p.titulo}</h3>
           <p>{p.texto}</p>
-          <div className="post-acoes"><button type="button" aria-pressed={local.curtidas.has(p.id)} onClick={() => curtir(p.id)}><Icone nome="coracao" />Curtir</button></div>
+          <div className="post-acoes"><button type="button" aria-pressed={p.curtido} disabled={curtindo === p.id} onClick={() => curtir(p)}><Icone nome="coracao" />{p.curtido ? 'Curtido' : 'Curtir'}</button></div>
         </article>
       ))}
     </>
@@ -128,7 +138,7 @@ function Agenda({ param, avisar }) {
             <div className="aula-hora">{a.inicio}<small>{a.fim}</small></div>
             <div>
               <h3>{a.nome}</h3>
-              <p className="suave">{a.professor}</p>
+              <p className="suave">{[a.professor, unidadeDe(a.unidade)].filter(Boolean).join(' · ')}</p>
               <Barra pct={Math.round((a.ocupadas / a.vagas) * 100)} aria-hidden="true" />
               <p className="suave">{a.ocupadas}/{a.vagas} vagas{a.reservada ? ' · você vai' : ''}</p>
             </div>
@@ -143,11 +153,27 @@ function Agenda({ param, avisar }) {
 
 function Treino({ avisar }) {
   const { dados: treino, erro, recarregar } = useDados(api.treino, 'treino');
-  const [feitos, setFeitos] = useState(() => new Set(local.feitos));
-  if (!treino) return <Carregando erro={erro} recarregar={recarregar} />;
+  const [feitos, setFeitos] = useState(() => new Set());
+  const [salvando, setSalvando] = useState(false);
+  const [concluido, setConcluido] = useState(false);
+  if (treino === undefined) return <Carregando erro={erro} recarregar={recarregar} />;
+  if (treino === null) return <p className="vazio-texto">A equipe ainda não cadastrou um treino para você.</p>;
   const total = treino.exercicios.length;
   const qtd = treino.exercicios.filter((e) => feitos.has(e.nome)).length;
-  const marcar = (nome, sim) => { const n = new Set(feitos); if (sim) n.add(nome); else n.delete(nome); local.feitos = n; setFeitos(n); };
+  const marcar = (nome, sim) => { const n = new Set(feitos); if (sim) n.add(nome); else n.delete(nome); setFeitos(n); };
+  const concluir = async () => {
+    setSalvando(true);
+    try {
+      await api.concluirTreino(treino.id);
+      setConcluido(true);
+      avisar('Treino registrado. Bom trabalho!');
+    } catch (falha) {
+      avisar(falha.message || 'Não foi possível registrar o treino.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+  if (!total) return <p className="vazio-texto">A equipe ainda não adicionou exercícios ao seu treino.</p>;
   return (
     <>
       <section className="cartao">
@@ -167,7 +193,9 @@ function Treino({ avisar }) {
           </div>
         </label>
       ))}
-      <button type="button" className="botao-app botao-app-largo" disabled={qtd < total} onClick={() => avisar('Treino concluído! Bom trabalho.')}>Concluir treino</button>
+      <button type="button" className="botao-app botao-app-largo" disabled={qtd < total || salvando || concluido} onClick={concluir}>
+        {concluido ? 'Treino registrado' : salvando ? 'Registrando…' : 'Concluir treino'}
+      </button>
     </>
   );
 }
@@ -190,22 +218,30 @@ function Grafico({ historico, unidade }) {
 
 function Recorde({ id, avisar, definirTitulo }) {
   const { dados: r, erro, recarregar } = useDados(() => api.recorde(id), id);
-  const [, forcar] = useState(0);
+  const [salvando, setSalvando] = useState(false);
   useEffect(() => { if (r) definirTitulo(r.nome); }, [r, definirTitulo]);
   if (r === null) return <p className="suave">Exercício não encontrado. <a href="#/recordes">Voltar</a></p>;
   if (!r) return <Carregando erro={erro} recarregar={recarregar} />;
-  const historico = [...r.historico, ...(local.recordesNovos[id] || [])].sort((a, b) => a.data.localeCompare(b.data));
+  const historico = r.historico;
   const valores = historico.map((p) => p.valor);
   const melhor = r.menorEMelhor ? Math.min(...valores) : Math.max(...valores);
   const hoje = isoLocal(new Date());
-  const registrar = (e) => {
+  const registrar = async (e) => {
     e.preventDefault();
     if (!e.currentTarget.reportValidity()) return;
+    const form = e.currentTarget;
     const f = new FormData(e.currentTarget);
-    (local.recordesNovos[id] ||= []).push({ data: f.get('data'), valor: Number(f.get('valor')) });
-    avisar('Registrado! (esboço: fica só neste aparelho)');
-    e.currentTarget.reset();
-    forcar((n) => n + 1);
+    setSalvando(true);
+    try {
+      await api.novoRecorde(r, String(f.get('data')), Number(f.get('valor')));
+      form.reset();
+      recarregar();
+      avisar('Recorde registrado.');
+    } catch (falha) {
+      avisar(falha.message || 'Não foi possível registrar o recorde.');
+    } finally {
+      setSalvando(false);
+    }
   };
   return (
     <>
@@ -221,7 +257,7 @@ function Recorde({ id, avisar, definirTitulo }) {
         <form className="form-recorde" onSubmit={registrar}>
           <label htmlFor="novo-valor">Valor ({r.unidade})<input type="number" inputMode="decimal" step="any" min="0" required id="novo-valor" name="valor" /></label>
           <label htmlFor="nova-data">Data<input type="date" required id="nova-data" name="data" defaultValue={hoje} max={hoje} /></label>
-          <button type="submit" className="botao-app">Registrar</button>
+          <button type="submit" className="botao-app" disabled={salvando}>{salvando ? 'Salvando…' : 'Registrar'}</button>
         </form>
       </section>
       <h2 className="titulo-secao">Histórico</h2>
@@ -255,7 +291,7 @@ function Recordes() {
   );
 }
 
-function Perfil() {
+function Perfil({ onSair }) {
   const { dados: p, erro, recarregar } = useDados(api.perfil, 'perfil');
   const [instalar, setInstalar] = useState(null);
   useEffect(() => {
@@ -273,78 +309,37 @@ function Perfil() {
           <div><p className="suave">Situação</p><strong className="status-ok">{p.situacao}</strong></div>
           <div><p className="suave">Vencimento</p><strong>{dataCurta(p.vencimento)}</strong></div>
           <div><p className="suave">Treinos no mês</p><strong>{p.treinosNoMes}</strong></div>
-          <div><p className="suave">Peso atual</p><strong>{num(p.avaliacoes[0].peso)} kg</strong></div>
+          <div><p className="suave">Peso atual</p><strong>{p.avaliacoes[0] ? `${num(p.avaliacoes[0].peso)} kg` : '—'}</strong></div>
         </div>
       </section>
       <h2 className="titulo-secao">Avaliações físicas</h2>
       <section className="cartao">
         <table className="tabela-app">
           <thead><tr><th scope="col">Data</th><th scope="col">Peso</th><th scope="col">% gordura</th><th scope="col">Massa magra</th></tr></thead>
-          <tbody>{p.avaliacoes.map((a) => <tr key={a.data}><td>{dataCurta(a.data)}</td><td>{num(a.peso)} kg</td><td>{num(a.gordura)}%</td><td>{num(a.massaMagra)} kg</td></tr>)}</tbody>
+          <tbody>{p.avaliacoes.length ? p.avaliacoes.map((a) => <tr key={a.data}><td>{dataCurta(a.data)}</td><td>{num(a.peso)} kg</td><td>{num(a.gordura)}%</td><td>{num(a.massaMagra)} kg</td></tr>) : <tr><td colSpan="4">Nenhuma avaliação cadastrada.</td></tr>}</tbody>
         </table>
       </section>
       {instalar && <button type="button" className="botao-app botao-app-largo" onClick={async () => { await instalar.prompt(); setInstalar(null); }}>Instalar o app na tela inicial</button>}
+      <button type="button" className="botao-app botao-app-contorno botao-app-largo" onClick={onSair}>Sair da conta</button>
     </>
   );
 }
 
-// ---------- check-in ----------
-// shortcut: desenho "estilo QR" a partir do código, só para o esboço; o app real usa o formato que a catraca exigir.
-function desenharCodigo(canvas, codigo) {
-  const n = 25, ctx = canvas.getContext('2d'), t = canvas.width / n;
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.width); ctx.fillStyle = '#000';
-  let semente = 0;
-  for (const c of codigo) semente = (semente * 33 + c.charCodeAt(0)) >>> 0;
-  const aleatorio = () => ((semente = (semente * 1664525 + 1013904223) >>> 0) / 2 ** 32);
-  const olho = (x, y) => x >= 0 && x < 7 && y >= 0 && y < 7;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const canto = [[x, y], [x - (n - 7), y], [x, y - (n - 7)]].find(([a, b]) => olho(a, b));
-    let preto;
-    if (canto) { const [a, b] = canto; preto = a === 0 || a === 6 || b === 0 || b === 6 || (a >= 2 && a <= 4 && b >= 2 && b <= 4); }
-    else if ((x < 8 && y < 8) || (x > n - 9 && y < 8) || (x < 8 && y > n - 9)) preto = false;
-    else preto = aleatorio() > 0.5;
-    if (preto) ctx.fillRect(x * t, y * t, t, t);
-  }
-}
-
+// A academia ainda não tem API de catraca; não gerar um QR fictício que pareça válido.
 function Checkin({ aberto, fechar }) {
   const dialogo = useRef(null);
-  const canvas = useRef(null);
-  const [texto, setTexto] = useState('');
-  const [expira, setExpira] = useState(0);
-
-  const gerar = useCallback(async () => {
-    setTexto('Gerando…');
-    const { codigo, expiraEm } = await api.checkin();
-    desenharCodigo(canvas.current, codigo);
-    setExpira(expiraEm);
-  }, []);
 
   useEffect(() => {
     const d = dialogo.current;
-    if (aberto && !d.open) { d.showModal(); gerar(); }
+    if (aberto && !d.open) d.showModal();
     if (!aberto && d.open) d.close();
-  }, [aberto, gerar]);
-
-  useEffect(() => {
-    if (!expira) return undefined;
-    const tic = () => { const s = Math.max(0, Math.round((expira - Date.now()) / 1000)); setTexto(s > 0 ? `Válido por ${s} s` : 'Expirou. Gere outro.'); return s; };
-    tic();
-    const id = setInterval(() => { if (tic() === 0) clearInterval(id); }, 1000);
-    return () => clearInterval(id);
-  }, [expira]);
+  }, [aberto]);
 
   return (
-    <dialog className="modal" ref={dialogo} aria-labelledby="checkin-titulo" onClose={() => { setExpira(0); fechar(); }}>
+    <dialog className="modal" ref={dialogo} aria-labelledby="checkin-titulo" onClose={fechar}>
       <h2 id="checkin-titulo">Check-in</h2>
-      <p>Aproxime este código do leitor da catraca.</p>
-      <canvas ref={canvas} width="220" height="220" aria-label="Código de check-in" />
-      <p className="checkin-tempo" aria-live="polite">{texto}</p>
-      <p className="esboco">Esboço: o código real vem do sistema da catraca.</p>
-      <div className="modal-acoes">
-        <button className="botao-app botao-app-contorno" type="button" onClick={gerar}>Gerar outro</button>
-        <button className="botao-app" type="button" onClick={() => dialogo.current.close()}>Fechar</button>
-      </div>
+      <p>O check-in digital ainda não está disponível. Para ativá-lo, a academia precisa integrar o app ao sistema oficial da catraca.</p>
+      <button className="botao-app" type="button" onClick={() => dialogo.current.close()}>Entendi</button>
     </dialog>
   );
 }
@@ -354,7 +349,7 @@ const TELAS = { inicio: 'Início', agenda: 'Agenda', treino: 'Treino', recordes:
 const ABAS = [['inicio', 'casa', 'Início'], ['agenda', 'agenda', 'Agenda'], ['treino', 'haltere', 'Treino'], ['recordes', 'trofeu', 'Recordes'], ['perfil', 'pessoa', 'Perfil']];
 const lerHash = () => { const [nome, param] = location.hash.replace(/^#\/?/, '').split('/'); return { rota: TELAS[nome] ? nome : 'inicio', param: param ? decodeURIComponent(param) : undefined }; };
 
-export default function AppAluno() {
+function AppAlunoLogado({ onSair, nome }) {
   const [{ rota, param }, setLocal] = useState(lerHash);
   const [titulo, setTitulo] = useState(TELAS[rota]);
   const [aviso, setAviso] = useState('');
@@ -375,21 +370,20 @@ export default function AppAluno() {
   if (rota === 'agenda') conteudo = <Agenda key={param} {...props} />;
   else if (rota === 'treino') conteudo = <Treino {...props} />;
   else if (rota === 'recordes') conteudo = param ? <Recorde key={param} id={param} {...props} /> : <Recordes />;
-  else if (rota === 'perfil') conteudo = <Perfil />;
-  else conteudo = <Inicio />;
+  else if (rota === 'perfil') conteudo = <Perfil onSair={onSair} />;
+  else conteudo = <Inicio avisar={setAviso} />;
 
   return (
     <>
       <div className="app">
         <header className="barra">
-          <button className="avatar" type="button" aria-label="Meu perfil" onClick={() => { location.hash = '#/perfil'; }}>AE</button>
+          <button className="avatar" type="button" aria-label="Meu perfil" onClick={() => { location.hash = '#/perfil'; }}>{(nome || 'XF').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase()}</button>
           <h1 className="barra-titulo">{titulo}</h1>
           <div className="barra-icones">
             <a className="icone-botao" href={DIRECT} target="_blank" rel="noopener noreferrer" aria-label="Falar com a academia no direct do Instagram"><Icone nome="whats" /></a>
-            <button className="icone-botao" type="button" aria-label="Avisos, 1 novo"><Icone nome="sino" /><span className="bolinha" aria-hidden="true" /></button>
+            <a className="icone-botao" href="#/inicio" aria-label="Ver avisos"><Icone nome="sino" /></a>
           </div>
         </header>
-        <p className="faixa-esboco">Projeto conceito · dados de exemplo</p>
         <main className="tela" ref={tela} tabIndex={-1}>{conteudo}</main>
         <button className="fab" type="button" aria-label="Fazer check-in na catraca" onClick={() => setCheckin(true)}><Icone nome="qr" /></button>
         <nav className="abas" aria-label="Seções do app">
@@ -402,4 +396,173 @@ export default function AppAluno() {
       {aviso && <div className="aviso" role="status">{aviso}</div>}
     </>
   );
+}
+
+function LoginAluno({ erroInicial = '' }) {
+  const [erro, setErro] = useState(erroInicial);
+  const [mensagem, setMensagem] = useState('');
+  const [email, setEmail] = useState('');
+  const [enviando, setEnviando] = useState(false);
+
+  async function entrar(evento) {
+    evento.preventDefault();
+    setEnviando(true);
+    setErro('');
+    const form = new FormData(evento.currentTarget);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: String(form.get('email')).trim(),
+        password: String(form.get('senha')),
+      });
+      if (error) setErro('Não foi possível entrar. Confira o e-mail e a senha ou fale com a equipe da academia.');
+    } catch {
+      setErro('Não foi possível conectar. Verifique sua internet e tente novamente.');
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  async function recuperarSenha() {
+    if (!email.trim()) { setErro('Informe seu e-mail para receber o link de primeiro acesso ou recuperação.'); return; }
+    setEnviando(true);
+    setErro('');
+    setMensagem('');
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${location.origin}/app/` });
+      if (error) throw error;
+      setMensagem('Se houver uma conta com esse e-mail, enviaremos um link para definir ou recuperar sua senha.');
+    } catch {
+      setErro('Não foi possível enviar o link. Confira a configuração de e-mail do Supabase e tente novamente.');
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  return (
+    <main className="app app-autenticacao">
+      <header className="barra"><h1 className="barra-titulo">App do aluno</h1></header>
+      <section className="cartao login-app">
+        <h2>Entre na sua conta</h2>
+        <p className="suave">O acesso é liberado pela equipe da Xtreme Fitness.</p>
+        <form onSubmit={entrar}>
+          <label htmlFor="aluno-email">E-mail</label>
+          <input id="aluno-email" name="email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          <label htmlFor="aluno-senha">Senha</label>
+          <input id="aluno-senha" name="senha" type="password" autoComplete="current-password" required />
+          {erro && <p className="erro-tela" role="alert">{erro}</p>}
+          {mensagem && <p className="suave" role="status">{mensagem}</p>}
+          <button type="submit" className="botao-app botao-app-largo" disabled={enviando}>{enviando ? 'Entrando…' : 'Entrar'}</button>
+          <button type="button" className="botao-app botao-app-contorno botao-app-largo" disabled={enviando} onClick={recuperarSenha}>Primeiro acesso / esqueci a senha</button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
+function NovaSenha({ aoConcluir }) {
+  const [erro, setErro] = useState('');
+  const [enviando, setEnviando] = useState(false);
+
+  async function salvar(evento) {
+    evento.preventDefault();
+    const dados = new FormData(evento.currentTarget);
+    const senha = String(dados.get('senha'));
+    if (senha !== String(dados.get('confirmacao'))) { setErro('As senhas não conferem.'); return; }
+    setEnviando(true);
+    setErro('');
+    try {
+      const { error } = await supabase.auth.updateUser({ password: senha });
+      if (error) throw error;
+      aoConcluir();
+    } catch {
+      setErro('Não foi possível atualizar a senha. Solicite um novo link à equipe.');
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  return (
+    <main className="app app-autenticacao">
+      <header className="barra"><h1 className="barra-titulo">Primeiro acesso</h1></header>
+      <section className="cartao login-app">
+        <h2>Defina sua senha</h2>
+        <form onSubmit={salvar}>
+          <label htmlFor="nova-senha">Nova senha</label>
+          <input id="nova-senha" name="senha" type="password" autoComplete="new-password" minLength={8} required />
+          <label htmlFor="confirmacao-senha">Confirme a senha</label>
+          <input id="confirmacao-senha" name="confirmacao" type="password" autoComplete="new-password" minLength={8} required />
+          {erro && <p className="erro-tela" role="alert">{erro}</p>}
+          <button className="botao-app botao-app-largo" type="submit" disabled={enviando}>{enviando ? 'Salvando…' : 'Salvar senha'}</button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
+export default function AppAluno() {
+  const [sessao, setSessao] = useState(null);
+  const [carregando, setCarregando] = useState(true);
+  const [erroAuth, setErroAuth] = useState('');
+  const [aluno, setAluno] = useState(undefined);
+  const [erroAluno, setErroAluno] = useState('');
+  const [definindoSenha, setDefinindoSenha] = useState(false);
+
+  useEffect(() => {
+    if (!supabase) { setCarregando(false); return undefined; }
+    let ativo = true;
+    const tipoLink = new URLSearchParams(location.hash.slice(1)).get('type') || new URLSearchParams(location.search).get('type');
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((evento, novaSessao) => {
+      if (!ativo) return;
+      setSessao(novaSessao);
+      setErroAuth('');
+      setCarregando(false);
+      if (evento === 'PASSWORD_RECOVERY' || (evento === 'SIGNED_IN' && tipoLink === 'invite')) setDefinindoSenha(true);
+    });
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!ativo) return;
+      if (error) setErroAuth('Não foi possível verificar sua sessão. Atualize a página e tente novamente.');
+      else setSessao(data.session);
+      setCarregando(false);
+    }).catch(() => {
+      if (ativo) {
+        setErroAuth('Não foi possível conectar ao Supabase. Tente novamente.');
+        setCarregando(false);
+      }
+    });
+    return () => { ativo = false; subscription.unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    if (!supabase || !sessao) { setAluno(null); setErroAluno(''); return undefined; }
+    let ativo = true;
+    setAluno(undefined);
+    supabase.from('alunos').select('nome').eq('user_id', sessao.user.id).eq('ativo', true).maybeSingle()
+      .then(({ data, error }) => {
+        if (!ativo) return;
+        if (error) setErroAluno('Não foi possível verificar o cadastro do aluno. Confira as permissões do schema no Supabase.');
+        setAluno(data);
+      }).catch(() => {
+        if (ativo) {
+          setErroAluno('Não foi possível consultar o cadastro do aluno. Verifique a conexão e tente novamente.');
+          setAluno(null);
+        }
+      });
+    return () => { ativo = false; };
+  }, [sessao]);
+
+  const sair = useCallback(async () => {
+    const { error } = await supabase.auth.signOut();
+    if (error) setErroAuth('Não foi possível encerrar a sessão. Tente novamente.');
+    else { setSessao(null); setAluno(null); }
+  }, []);
+
+  if (!supabase) return <main className="app app-autenticacao"><section className="cartao login-app"><h1>App indisponível</h1><p className="erro-tela">O Supabase não está configurado neste ambiente.</p></section></main>;
+  if (carregando) return <main className="app app-autenticacao"><p className="carregando">Conectando…</p></main>;
+  if (erroAuth) return <main className="app app-autenticacao"><section className="cartao login-app"><h1>Falha de conexão</h1><p className="erro-tela" role="alert">{erroAuth}</p><button className="botao-app botao-app-largo" type="button" onClick={() => location.reload()}>Tentar novamente</button></section></main>;
+  if (!sessao) return <LoginAluno />;
+  if (definindoSenha) return <NovaSenha aoConcluir={() => setDefinindoSenha(false)} />;
+  if (aluno === undefined) return <main className="app app-autenticacao"><p className="carregando">Verificando seu cadastro…</p></main>;
+  if (erroAluno) return <main className="app app-autenticacao"><section className="cartao login-app"><h1>Falha ao carregar cadastro</h1><p className="erro-tela" role="alert">{erroAluno}</p><button className="botao-app botao-app-largo" type="button" onClick={sair}>Sair</button></section></main>;
+  if (!aluno) return <main className="app app-autenticacao"><section className="cartao login-app"><h1>Acesso ainda não liberado</h1><p className="suave">Sua conta não está vinculada a um cadastro ativo de aluno. Peça à equipe da academia para concluir a liberação.</p><button className="botao-app botao-app-largo" type="button" onClick={sair}>Sair</button></section></main>;
+  return <AppAlunoLogado onSair={sair} nome={aluno.nome} />;
 }

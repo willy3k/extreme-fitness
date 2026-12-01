@@ -20,7 +20,7 @@ Projeto React + Vite padrão (SPA com `react-router-dom`):
 | Rota | Tela | Arquivo |
 |---|---|---|
 | `/` | Site com fundo 3D (three.js), unidades, planos, aulas, formulário de **aula grátis**, calculadoras e dúvidas | `src/pages/Site/Site.jsx` |
-| `/app` | App do aluno (esboço, **dados de exemplo**): mural, agenda com reserva, treino, recordes, check-in, perfil | `src/pages/AppAluno/AppAluno.jsx` |
+| `/app` | App do aluno instalável (PWA): login por convite, mural, agenda/reservas, treinos, recordes e perfil ligados ao Supabase | `src/pages/AppAluno/AppAluno.jsx` |
 | `/admin` | Painel do dono: login, pedidos de aula grátis, status, WhatsApp, planilha CSV | `src/pages/Admin/Admin.jsx` |
 | `/privacidade` | Política de privacidade (texto de exemplo) | `src/pages/Privacidade/Privacidade.jsx` |
 
@@ -29,19 +29,22 @@ index.html                 página única (o Vite injeta o React)
 src/main.jsx               entrada: BrowserRouter
 src/App.jsx                rotas (cada página carrega sob demanda, com o próprio CSS)
 src/pages/Site/            Site.jsx, FormAula.jsx, Calculadoras.jsx, cena3d.js (3D), efeitos.js (rolagem/animações), site.css
-src/pages/AppAluno/        AppAluno.jsx (telas), exemplo.js (dados de exemplo), app.css
+src/pages/AppAluno/        AppAluno.jsx (telas), apiSupabase.js (dados do aluno), app.css
 src/pages/Admin/           Admin.jsx, admin.css
 src/pages/Privacidade/     Privacidade.jsx
 src/lib/                   dados.js (unidades, planos, aulas: fonte única), validacao.js, supabase.js
 supabase/schema.sql        banco e regras de acesso (RLS)
 public/                    logo, ícone, fontes, manifest, _headers e _redirects (hospedagem)
+vite.config.js             configuração Vite e geração do service worker PWA
 vercel.json                rotas e cabeçalhos de segurança na Vercel
 ```
 
 ## 1. Supabase (banco)
 
 1. Crie um projeto em supabase.com.
-2. **SQL Editor** → cole e rode todo o `supabase/schema.sql`. Ele cria as tabelas `interessados` e `admins` e configura as permissões de acesso. Pode executá-lo novamente para reaplicar regras e permissões.
+2. **SQL Editor** → cole e rode exclusivamente o arquivo `supabase/schema.sql`. Ele cria as tabelas do site, painel e app do aluno e configura as permissões (RLS). Pode executá-lo novamente para reaplicar regras e permissões.
+
+   **Atenção:** não cole o conteúdo deste `LEIA-ME.md` no SQL Editor. Este arquivo é documentação Markdown; o SQL correto começa com `-- Xtreme Fitness — banco no Supabase.` e fica em `supabase/schema.sql`.
 3. **Authentication → Sign In / Providers**: deixe o login por e-mail ligado e **desligue "Allow new users to sign up"**, para ninguém criar conta sozinho.
 4. **Authentication → Users → Add user**: crie o usuário do dono (e-mail + senha forte). Copie o **User UID**.
 5. No **SQL Editor**, libere esse usuário no painel:
@@ -53,6 +56,16 @@ vercel.json                rotas e cabeçalhos de segurança na Vercel
 8. (Opcional, LGPD) apagar pedidos com mais de 12 meses todo dia: ative a extensão **pg_cron** e rode a linha `cron.schedule` do fim do `schema.sql`.
 
 Quem pode o quê: o visitante do site só **envia** pedido e não lê nada. Só usuário cadastrado na tabela `admins` lê, muda o status e apaga. A chave **anon** vai para o navegador e é pública por natureza: quem protege os dados são as regras do `schema.sql`. **Nunca** use a chave `service_role` no projeto.
+
+### Liberar alunos no app
+
+1. Em **Authentication → URL Configuration**, defina o endereço publicado como **Site URL** e adicione o endereço de redirecionamento `https://SEU-DOMINIO/app/` (e `http://localhost:5173/app/` para desenvolvimento).
+2. Em **Authentication → Users**, convide o aluno pelo e-mail. Não habilite cadastro público.
+3. Copie o UID do usuário convidado e, no **Table Editor → alunos**, crie um perfil com esse `user_id`, nome, plano, situação e vencimento. O UID precisa ser exatamente o mesmo do usuário no Auth.
+4. Cadastre avisos, aulas, treinos, exercícios e avaliações nas tabelas correspondentes pelo Table Editor. O app não vem com dados fictícios; sem dados reais, as respectivas telas aparecem vazias.
+5. O aluno acessa `/app`, usa **Primeiro acesso / esqueci a senha** para receber o link por e-mail e define sua senha. Depois, pode instalar pelo menu do navegador ou pelo botão de instalação no Perfil (quando o navegador oferecer).
+
+O service worker e o manifesto PWA são publicados pelo build. Arquivos do app podem ser servidos do cache, mas login e dados do Supabase precisam de internet. O check-in continuará indisponível até integrar a API oficial da catraca; o QR fictício foi removido.
 
 ## 2. GitHub
 
@@ -79,9 +92,9 @@ Em todas: **build** `npm run build`, **pasta de saída** `dist`, **variáveis** 
 
 Depois de publicar, envie um pedido de teste pelo site e confira em `/admin`.
 
-## Ligar o app ao sistema da catraca
+## Integração com a catraca
 
-O app usa só `src/pages/AppAluno/exemplo.js`. O topo do arquivo traz o formato de cada função (agenda, reserva, treino, recordes, check-in, perfil). Troque o corpo das funções por chamadas à API do sistema, mantendo o formato. As telas não mudam. A chave da API da catraca **não pode** ficar no navegador: use uma Edge Function do Supabase (ou outro servidor) no meio.
+O app já usa o Supabase para autenticação e dados dos alunos; não depende de um software externo de academia. Reservas são processadas no banco para evitar exceder as vagas. O check-in digital só poderá ser ativado quando a academia fornecer uma API oficial da catraca. Credenciais de qualquer API externa devem ficar no servidor/Edge Function, nunca no navegador.
 
 ## Pendências antes de usar de verdade
 
