@@ -149,14 +149,25 @@ function Painel({ demo, sair }) {
 export default function Admin() {
   const demo = !supabase;
   useEffect(() => { document.title = 'Painel | Xtreme Fitness'; }, []);
-  const [fase, setFase] = useState(demo ? 'painel' : 'carregando'); // carregando | login | sem-acesso | painel
+  const [fase, setFase] = useState(demo ? 'painel' : 'carregando'); // carregando | login | sem-acesso | erro | painel
+  const [erroAcesso, setErroAcesso] = useState('');
 
   const conferir = useCallback(async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) { setFase('login'); return; }
-    // Só entra quem está na tabela admins (as regras do banco também barram os outros).
-    const { data } = await supabase.from('admins').select('user_id').eq('user_id', session.user.id).maybeSingle();
-    setFase(data ? 'painel' : 'sem-acesso');
+    setFase('carregando');
+    setErroAcesso('');
+    try {
+      const { data: { session }, error: erroSessao } = await supabase.auth.getSession();
+      if (erroSessao) throw erroSessao;
+      if (!session) { setFase('login'); return; }
+      // Só entra quem está na tabela admins (as regras do banco também barram os outros).
+      const { data, error } = await supabase.from('admins').select('user_id').eq('user_id', session.user.id).maybeSingle();
+      if (error) throw error;
+      setFase(data ? 'painel' : 'sem-acesso');
+    } catch (erro) {
+      console.error('Falha ao verificar o acesso administrativo:', erro);
+      setErroAcesso('Não foi possível consultar a equipe no Supabase. Confira as variáveis de ambiente e se o schema.sql foi executado no projeto correto.');
+      setFase('erro');
+    }
   }, []);
 
   useEffect(() => { if (!demo) conferir(); }, [demo, conferir]);
@@ -172,6 +183,14 @@ export default function Admin() {
           <h1>Sem acesso</h1>
           <p>Esta conta não está cadastrada como equipe da academia. Peça para o responsável incluir o seu usuário na tabela admins.</p>
           <button className="botao" type="button" onClick={sair}>Sair</button>
+        </section>
+      )}
+      {fase === 'erro' && (
+        <section className="login cartao">
+          <h1>Falha ao verificar acesso</h1>
+          <p className="form-status falha" role="alert">{erroAcesso}</p>
+          <button className="botao" type="button" onClick={conferir}>Tentar novamente</button>
+          <button className="botao botao-contorno" type="button" onClick={sair}>Sair</button>
         </section>
       )}
       {fase === 'painel' && <Painel demo={demo} sair={sair} />}
