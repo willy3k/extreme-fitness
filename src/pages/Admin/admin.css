@@ -67,6 +67,7 @@ p { margin: 0 0 1em; }
 .botao-contorno:hover { background: #ffffff10; border-color: #fff; box-shadow: none; }
 .botao-pequeno { padding: .6em 1.2em; font-size: .82rem; }
 .botao-largo { width: 100%; }
+.admin-linha-acoes { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 
 /* ===== Topo ===== */
 .topo {
@@ -295,3 +296,19 @@ input:focus, select:focus, textarea:focus { border-color: var(--vermelho-claro);
 /* Botão Apagar com cara de link (React) */
 .link-apagar { background: none; border: 0; padding: 4px 0; color: #ff8a7a; text-decoration: underline; cursor: pointer; font: inherit; }
 .admin .login label { display: block; margin-top: 12px; }
+
+.admin-aluno { margin: 0 0 28px; }
+.admin-aluno > p { color: var(--suave); }
+.admin-aluno h2 { font-size: 1.35rem; margin: 0; }
+.admin-aluno-topo { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.admin-aluno-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 18px; }
+.admin-aluno-form label { display: grid; gap: 6px; }
+.admin-aluno-erro, .admin-aluno-enviar { grid-column: 1 / -1; }
+.admin-aviso-senha { margin: 16px 0 !important; color: #ffe3a3 !important; }
+.senha-temporaria { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 0 0 18px; }
+.senha-temporaria code { padding: 10px 12px; border: 1px solid var(--linha); border-radius: 8px; background: var(--preto); font-size: 1.05rem; overflow-wrap: anywhere; user-select: all; }
+
+@media (max-width: 520px) {
+  .admin-aluno-topo { align-items: flex-start; flex-direction: column; }
+  .admin-aluno-form { grid-template-columns: 1fr; }
+}

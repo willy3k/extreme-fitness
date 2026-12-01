@@ -55,6 +55,6 @@ export const PERIODOS = [
 export const STATUS = ['novo', 'contatado', 'agendado', 'matriculado', 'perdido'];
 
 // Mude junto com o texto de src/pages/Privacidade/Privacidade.jsx (fica gravada em cada pedido: prova de consentimento, LGPD).
-export const POLITICA_VERSAO = '2026-11-30';
+export const POLITICA_VERSAO = '2026-11-30-alunos';
 
 export const nomeDe = (lista, id) => lista.find((x) => x.id === id)?.nome ?? id;

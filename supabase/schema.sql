@@ -4,6 +4,7 @@
 -- Quem pode o quê (RLS):
 --   visitante do site (anon) .... só INSERE pedido de aula grátis, nunca lê nada
 --   dono/equipe (tabela admins) . lê, muda o status e apaga pedidos
+--   recepção ..................... atende interessados e cadastra alunos pelo servidor
 --   aluno ativo (tabela alunos) . lê os próprios dados e usa agenda/treinos
 --   outro usuário logado ......... sem acesso aos dados do app
 -- A chave anon fica no navegador e é pública por natureza: a proteção está nestas regras.
@@ -34,13 +35,25 @@ create table if not exists public.admins (
   nome    text not null default ''
 );
 
+create table if not exists public.equipe_recepcao (
+  user_id   uuid primary key references auth.users (id) on delete cascade,
+  nome      text not null default '',
+  ativo     boolean not null default true,
+  criado_em timestamptz not null default now()
+);
+
 create or replace function public.eh_admin() returns boolean
   language sql stable security definer set search_path = public
   as $$ select exists (select 1 from public.admins where user_id = auth.uid()) $$;
 
+create or replace function public.eh_recepcao() returns boolean
+  language sql stable security definer set search_path = public, pg_temp
+  as $$ select exists (select 1 from public.equipe_recepcao where user_id = auth.uid() and ativo) $$;
+
 -- 3) Regras de acesso ---------------------------------------------------------------------------
 alter table public.interessados enable row level security;
 alter table public.admins enable row level security;
+alter table public.equipe_recepcao enable row level security;
 
 drop policy if exists "site insere pedido" on public.interessados;
 create policy "site insere pedido" on public.interessados
@@ -63,14 +76,30 @@ drop policy if exists "admin ve a si mesmo" on public.admins;
 create policy "admin ve a si mesmo" on public.admins
   for select to authenticated using (user_id = auth.uid());
 
+drop policy if exists "recepcao ve seu acesso" on public.equipe_recepcao;
+create policy "recepcao ve seu acesso" on public.equipe_recepcao
+  for select to authenticated using (user_id = auth.uid() or public.eh_admin());
+drop policy if exists "admin gerencia recepcao" on public.equipe_recepcao;
+create policy "admin gerencia recepcao" on public.equipe_recepcao
+  for all to authenticated using (public.eh_admin()) with check (public.eh_admin());
+
+drop policy if exists "recepcao le pedidos" on public.interessados;
+create policy "recepcao le pedidos" on public.interessados
+  for select to authenticated using (public.eh_recepcao());
+drop policy if exists "recepcao muda status" on public.interessados;
+create policy "recepcao muda status" on public.interessados
+  for update to authenticated using (public.eh_recepcao()) with check (public.eh_recepcao());
+
 -- O painel só muda o status: as outras colunas ficam travadas até para a equipe.
 grant usage on schema public to anon, authenticated;
 revoke all on public.interessados from anon, authenticated;
-revoke all on public.admins from anon, authenticated;
+revoke all on public.admins, public.equipe_recepcao from anon, authenticated;
 grant insert on public.interessados to anon, authenticated;
 grant select, delete on public.interessados to authenticated;
 grant update (status) on public.interessados to authenticated;
-grant select on public.admins to authenticated;
+grant select on public.admins, public.equipe_recepcao to authenticated;
+revoke all on function public.eh_recepcao() from public, anon;
+grant execute on function public.eh_recepcao() to authenticated;
 
 -- 4) App do aluno: contas convidadas, dados pessoais e agenda -------------------------------------
 create table if not exists public.alunos (
@@ -82,6 +111,21 @@ create table if not exists public.alunos (
   ativo     boolean not null default true,
   criado_em timestamptz not null default now()
 );
+alter table public.alunos add column if not exists telefone text;
+alter table public.alunos add column if not exists unidade text;
+alter table public.alunos add column if not exists matriculado_em date;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'alunos_telefone_valido' and conrelid = 'public.alunos'::regclass) then
+    alter table public.alunos add constraint alunos_telefone_valido
+      check (telefone is null or telefone ~ '^55[1-9][0-9](9[0-9]{8}|[2-5][0-9]{7})$');
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'alunos_unidade_valida' and conrelid = 'public.alunos'::regclass) then
+    alter table public.alunos add constraint alunos_unidade_valida
+      check (unidade is null or unidade in ('xtreme-1', 'xtreme-2', 'xtreme-3', 'xtreme-4'));
+  end if;
+end;
+$$;
 
 create table if not exists public.avisos (
   id        bigint generated always as identity primary key,

@@ -20,8 +20,8 @@ Projeto React + Vite padrão (SPA com `react-router-dom`):
 | Rota | Tela | Arquivo |
 |---|---|---|
 | `/` | Site com fundo 3D (three.js), unidades, planos, aulas, formulário de **aula grátis**, calculadoras e dúvidas | `src/pages/Site/Site.jsx` |
-| `/app` | App do aluno instalável (PWA): login por convite, mural, agenda/reservas, treinos, recordes e perfil ligados ao Supabase | `src/pages/AppAluno/AppAluno.jsx` |
-| `/admin` | Painel do dono: login, pedidos de aula grátis, status, WhatsApp, planilha CSV | `src/pages/Admin/Admin.jsx` |
+| `/app` | App do aluno instalável (PWA): login, mural, agenda/reservas, treinos, recordes e perfil ligados ao Supabase | `src/pages/AppAluno/AppAluno.jsx` |
+| `/admin` | Painel da equipe: pedidos de aula grátis, status, planilha CSV e cadastro de novos alunos | `src/pages/Admin/Admin.jsx` |
 | `/privacidade` | Política de privacidade (texto de exemplo) | `src/pages/Privacidade/Privacidade.jsx` |
 
 ```
@@ -34,6 +34,7 @@ src/pages/Admin/           Admin.jsx, admin.css
 src/pages/Privacidade/     Privacidade.jsx
 src/lib/                   dados.js (unidades, planos, aulas: fonte única), validacao.js, supabase.js
 supabase/schema.sql        banco e regras de acesso (RLS)
+supabase/functions/        cadastro administrativo e troca obrigatória da senha temporária
 public/                    logo, ícone, fontes, manifest, _headers e _redirects (hospedagem)
 vite.config.js             configuração Vite e geração do service worker PWA
 vercel.json                rotas e cabeçalhos de segurança na Vercel
@@ -55,15 +56,36 @@ vercel.json                rotas e cabeçalhos de segurança na Vercel
 7. Na raiz do projeto, copie `.env.example` para `.env` e cole os dois valores. Rode `npm run dev` de novo.
 8. (Opcional, LGPD) apagar pedidos com mais de 12 meses todo dia: ative a extensão **pg_cron** e rode a linha `cron.schedule` do fim do `schema.sql`.
 
-Quem pode o quê: o visitante do site só **envia** pedido e não lê nada. Só usuário cadastrado na tabela `admins` lê, muda o status e apaga. A chave **anon** vai para o navegador e é pública por natureza: quem protege os dados são as regras do `schema.sql`. **Nunca** use a chave `service_role` no projeto.
+Quem pode o quê: o visitante do site só **envia** pedido e não lê nada. A equipe em `admins` pode ler, atualizar e apagar pedidos; a recepção pode ler e atualizar o status dos pedidos, mas não apagá-los. A chave **anon** vai para o navegador e é pública por natureza: quem protege os dados são as regras do `schema.sql`. **Nunca** coloque uma chave secreta do Supabase no navegador, em variável `VITE_` ou no repositório; as Edge Functions usam a chave administrativa apenas no ambiente seguro do servidor.
 
-### Liberar alunos no app
+### Criar o acesso da recepção
 
-1. Em **Authentication → URL Configuration**, defina o endereço publicado como **Site URL** e adicione o endereço de redirecionamento `https://SEU-DOMINIO/app/` (e `http://localhost:5173/app/` para desenvolvimento).
-2. Em **Authentication → Users**, convide o aluno pelo e-mail. Não habilite cadastro público.
-3. Copie o UID do usuário convidado e, no **Table Editor → alunos**, crie um perfil com esse `user_id`, nome, plano, situação e vencimento. O UID precisa ser exatamente o mesmo do usuário no Auth.
-4. Cadastre avisos, aulas, treinos, exercícios e avaliações nas tabelas correspondentes pelo Table Editor. O app não vem com dados fictícios; sem dados reais, as respectivas telas aparecem vazias.
-5. O aluno acessa `/app`, usa **Primeiro acesso / esqueci a senha** para receber o link por e-mail e define sua senha. Depois, pode instalar pelo menu do navegador ou pelo botão de instalação no Perfil (quando o navegador oferecer).
+1. Crie o usuário da recepção em **Authentication → Users** e copie o UID.
+2. No **SQL Editor**, vincule o usuário ao perfil limitado de recepção:
+   ```sql
+   insert into public.equipe_recepcao (user_id, nome)
+   values ('COLE-O-UID-AQUI', 'Nome da recepcionista');
+   ```
+3. A recepção entra em `/admin` com esse usuário. Ela poderá atender interessados e cadastrar alunos, sem receber o acesso ampliado da tabela `admins`.
+
+### Cadastrar alunos pelo painel da recepção
+
+1. Rode o `supabase/schema.sql` no SQL Editor. Ele adiciona telefone, unidade e data de matrícula ao cadastro de alunos.
+2. Instale/execute o Supabase CLI e, na raiz do projeto, associe esta pasta ao projeto correto:
+   ```bash
+   npx supabase login
+   npx supabase link --project-ref SEU_PROJECT_REF
+   npx supabase functions deploy cadastrar-aluno
+   npx supabase functions deploy alterar-senha-temporaria
+   ```
+   O `PROJECT_REF` aparece na URL do projeto Supabase. As funções leem a chave administrativa do ambiente seguro de Edge Functions do Supabase; nunca a copie para `.env`, Vercel ou código do navegador.
+3. Mantenha **Authentication → Sign In / Providers → Allow new users to sign up** desligado.
+4. Uma pessoa autorizada em `public.admins` ou `public.equipe_recepcao` entra em `/admin`, clica em **Cadastrar aluno** e informa nome, e-mail, WhatsApp, plano, unidade, situação, data de matrícula e vencimento.
+5. Ao salvar, o servidor cria a conta Auth sem enviar e-mail e mostra uma senha temporária uma única vez. Confira o e-mail com o aluno e entregue a senha presencialmente ou por um canal seguro; não a envie em grupo ou canal público.
+6. O aluno entra em `/app` com o e-mail e a senha temporária. O app exige que ele crie uma senha pessoal com pelo menos 12 caracteres e entre novamente.
+7. Cadastre avisos, aulas, treinos, exercícios e avaliações nas tabelas correspondentes pelo Table Editor. O app não vem com dados fictícios; sem esses registros, as respectivas telas aparecem vazias.
+
+Esse cadastro não envia convite e, portanto, não usa a cota de e-mails do SMTP. A opção **Primeiro acesso / esqueci a senha** continua usando e-mail; para ela, configure um SMTP e os redirecionamentos em **Authentication → URL Configuration** (`https://SEU-DOMINIO/app/**` e `http://localhost:5173/app/**` em desenvolvimento).
 
 O service worker e o manifesto PWA são publicados pelo build. Arquivos do app podem ser servidos do cache, mas login e dados do Supabase precisam de internet. O check-in continuará indisponível até integrar a API oficial da catraca; o QR fictício foi removido.
 

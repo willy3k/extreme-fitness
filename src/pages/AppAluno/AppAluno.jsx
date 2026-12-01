@@ -310,6 +310,9 @@ function Perfil({ onSair }) {
           <div><p className="suave">Vencimento</p><strong>{dataCurta(p.vencimento)}</strong></div>
           <div><p className="suave">Treinos no mês</p><strong>{p.treinosNoMes}</strong></div>
           <div><p className="suave">Peso atual</p><strong>{p.avaliacoes[0] ? `${num(p.avaliacoes[0].peso)} kg` : '—'}</strong></div>
+          <div><p className="suave">Telefone</p><strong>{p.telefone ? `+${p.telefone}` : '—'}</strong></div>
+          <div><p className="suave">Unidade</p><strong>{p.unidade ? unidadeDe(p.unidade) : '—'}</strong></div>
+          <div><p className="suave">Matrícula</p><strong>{dataCurta(p.matriculado_em)}</strong></div>
         </div>
       </section>
       <h2 className="titulo-secao">Avaliações físicas</h2>
@@ -398,9 +401,9 @@ function AppAlunoLogado({ onSair, nome }) {
   );
 }
 
-function LoginAluno({ erroInicial = '' }) {
+function LoginAluno({ erroInicial = '', mensagemInicial = '' }) {
   const [erro, setErro] = useState(erroInicial);
-  const [mensagem, setMensagem] = useState('');
+  const [mensagem, setMensagem] = useState(mensagemInicial);
   const [email, setEmail] = useState('');
   const [enviando, setEnviando] = useState(false);
 
@@ -459,7 +462,7 @@ function LoginAluno({ erroInicial = '' }) {
   );
 }
 
-function NovaSenha({ aoConcluir }) {
+function NovaSenha({ aoConcluir, senhaTemporaria = false }) {
   const [erro, setErro] = useState('');
   const [enviando, setEnviando] = useState(false);
 
@@ -468,14 +471,28 @@ function NovaSenha({ aoConcluir }) {
     const dados = new FormData(evento.currentTarget);
     const senha = String(dados.get('senha'));
     if (senha !== String(dados.get('confirmacao'))) { setErro('As senhas não conferem.'); return; }
+    if (senhaTemporaria && senha.length < 12) { setErro('A nova senha precisa ter pelo menos 12 caracteres.'); return; }
     setEnviando(true);
     setErro('');
     try {
-      const { error } = await supabase.auth.updateUser({ password: senha });
-      if (error) throw error;
-      aoConcluir();
-    } catch {
-      setErro('Não foi possível atualizar a senha. Solicite um novo link à equipe.');
+      if (senhaTemporaria) {
+        const { error } = await supabase.functions.invoke('alterar-senha-temporaria', { body: { senha } });
+        if (error) {
+          let mensagem = error.message || 'Não foi possível atualizar a senha.';
+          if (error.context && typeof error.context.clone === 'function') {
+            const resposta = await error.context.clone().json().catch(() => null);
+            if (typeof resposta?.error === 'string') mensagem = resposta.error;
+          }
+          throw new Error(mensagem);
+        }
+        await aoConcluir(true);
+      } else {
+        const { error } = await supabase.auth.updateUser({ password: senha });
+        if (error) throw error;
+        await aoConcluir(false);
+      }
+    } catch (falha) {
+      setErro(falha.message || 'Não foi possível atualizar a senha. Solicite um novo link à equipe.');
     } finally {
       setEnviando(false);
     }
@@ -485,12 +502,13 @@ function NovaSenha({ aoConcluir }) {
     <main className="app app-autenticacao">
       <header className="barra"><h1 className="barra-titulo">Primeiro acesso</h1></header>
       <section className="cartao login-app">
-        <h2>Defina sua senha</h2>
+        <h2>{senhaTemporaria ? 'Crie sua senha pessoal' : 'Defina sua senha'}</h2>
+        {senhaTemporaria && <p className="suave">Sua senha temporária já foi usada para entrar. Escolha uma senha pessoal com pelo menos 12 caracteres para continuar.</p>}
         <form onSubmit={salvar}>
           <label htmlFor="nova-senha">Nova senha</label>
-          <input id="nova-senha" name="senha" type="password" autoComplete="new-password" minLength={8} required />
+          <input id="nova-senha" name="senha" type="password" autoComplete="new-password" minLength={senhaTemporaria ? 12 : 8} maxLength={72} required />
           <label htmlFor="confirmacao-senha">Confirme a senha</label>
-          <input id="confirmacao-senha" name="confirmacao" type="password" autoComplete="new-password" minLength={8} required />
+          <input id="confirmacao-senha" name="confirmacao" type="password" autoComplete="new-password" minLength={senhaTemporaria ? 12 : 8} maxLength={72} required />
           {erro && <p className="erro-tela" role="alert">{erro}</p>}
           <button className="botao-app botao-app-largo" type="submit" disabled={enviando}>{enviando ? 'Salvando…' : 'Salvar senha'}</button>
         </form>
@@ -503,6 +521,7 @@ export default function AppAluno() {
   const [sessao, setSessao] = useState(null);
   const [carregando, setCarregando] = useState(true);
   const [erroAuth, setErroAuth] = useState('');
+  const [mensagemLogin, setMensagemLogin] = useState('');
   const [aluno, setAluno] = useState(undefined);
   const [erroAluno, setErroAluno] = useState('');
   const [definindoSenha, setDefinindoSenha] = useState(false);
@@ -533,7 +552,11 @@ export default function AppAluno() {
   }, []);
 
   useEffect(() => {
-    if (!supabase || !sessao) { setAluno(null); setErroAluno(''); return undefined; }
+    if (!supabase || !sessao || sessao.user.app_metadata?.require_password_change === true) {
+      setAluno(null);
+      setErroAluno('');
+      return undefined;
+    }
     let ativo = true;
     setAluno(undefined);
     supabase.from('alunos').select('nome').eq('user_id', sessao.user.id).eq('ativo', true).maybeSingle()
@@ -556,11 +579,29 @@ export default function AppAluno() {
     else { setSessao(null); setAluno(null); }
   }, []);
 
+  const concluirSenha = async (senhaTemporaria) => {
+    if (senhaTemporaria) {
+      const { data, error: erroAtualizacao } = await supabase.auth.refreshSession();
+      if (!erroAtualizacao && data.session && data.session.user.app_metadata?.require_password_change !== true) {
+        setSessao(data.session);
+        setDefinindoSenha(false);
+        return;
+      }
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (error) throw new Error('A senha foi alterada, mas não foi possível renovar a sessão. Saia e entre novamente com a nova senha.');
+      setSessao(null);
+      setAluno(null);
+      setMensagemLogin('Senha criada. Entre novamente usando sua nova senha.');
+    }
+    setDefinindoSenha(false);
+  };
+
   if (!supabase) return <main className="app app-autenticacao"><section className="cartao login-app"><h1>App indisponível</h1><p className="erro-tela">O Supabase não está configurado neste ambiente.</p></section></main>;
   if (carregando) return <main className="app app-autenticacao"><p className="carregando">Conectando…</p></main>;
   if (erroAuth) return <main className="app app-autenticacao"><section className="cartao login-app"><h1>Falha de conexão</h1><p className="erro-tela" role="alert">{erroAuth}</p><button className="botao-app botao-app-largo" type="button" onClick={() => location.reload()}>Tentar novamente</button></section></main>;
-  if (!sessao) return <LoginAluno />;
-  if (definindoSenha) return <NovaSenha aoConcluir={() => setDefinindoSenha(false)} />;
+  if (!sessao) return <LoginAluno mensagemInicial={mensagemLogin} />;
+  const senhaTemporaria = sessao.user.app_metadata?.require_password_change === true;
+  if (definindoSenha || senhaTemporaria) return <NovaSenha aoConcluir={concluirSenha} senhaTemporaria={senhaTemporaria} />;
   if (aluno === undefined) return <main className="app app-autenticacao"><p className="carregando">Verificando seu cadastro…</p></main>;
   if (erroAluno) return <main className="app app-autenticacao"><section className="cartao login-app"><h1>Falha ao carregar cadastro</h1><p className="erro-tela" role="alert">{erroAluno}</p><button className="botao-app botao-app-largo" type="button" onClick={sair}>Sair</button></section></main>;
   if (!aluno) return <main className="app app-autenticacao"><section className="cartao login-app"><h1>Acesso ainda não liberado</h1><p className="suave">Sua conta não está vinculada a um cadastro ativo de aluno. Peça à equipe da academia para concluir a liberação.</p><button className="botao-app botao-app-largo" type="button" onClick={sair}>Sair</button></section></main>;

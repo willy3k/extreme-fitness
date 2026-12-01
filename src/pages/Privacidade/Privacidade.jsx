@@ -30,18 +30,23 @@ export default function Privacidade() {
         </ul>
         <p>O site não usa cookies de propaganda nem ferramentas de rastreamento de terceiros.</p>
 
+        <h2>Dados de alunos e do aplicativo</h2>
+        <p>Quando a recepção matricula um aluno, registra nome, e-mail, telefone, unidade, plano, situação e datas de matrícula e vencimento, e cria o acesso ao aplicativo. No app, podem ser registrados dados de treinos, reservas, recordes e avaliações físicas, como peso, percentual de gordura e massa magra.</p>
+        <p>Os dados de avaliação física são pessoais e podem ser considerados dados sensíveis. A academia deve definir e informar a base legal e o prazo de conservação aplicáveis antes de usar esses recursos. O acesso pelo app é limitado ao próprio aluno e à equipe autorizada.</p>
+
         <h2>Para que usamos</h2>
         <ul>
           <li>Entrar em contato para agendar e confirmar sua aula experimental.</li>
           <li>Responder suas dúvidas sobre planos e horários.</li>
+          <li>Administrar a matrícula e permitir o acesso do aluno à agenda, aos treinos e às informações da própria conta.</li>
         </ul>
-        <p>Base legal: seu consentimento (art. 7º, I, da LGPD), dado ao marcar a caixa no formulário.</p>
+        <p>Para pedidos de aula experimental, a base legal é o consentimento (art. 7º, I, da LGPD), dado ao marcar a caixa no formulário. A base legal para dados de matrícula e, especialmente, avaliações físicas deve ser confirmada pela academia antes da publicação.</p>
 
         <h2>Por quanto tempo guardamos</h2>
         <p>Até 12 meses após o contato, ou até você pedir para apagar. Se você se matricular, os dados passam a seguir o contrato de matrícula.</p>
 
         <h2>Com quem compartilhamos</h2>
-        <p>Não vendemos seus dados. Eles ficam no banco de dados da academia (Supabase) e só a equipe tem acesso.</p>
+        <p>Não vendemos seus dados. Eles ficam no banco de dados da academia (Supabase). A equipe autorizada pode administrar os cadastros; no aplicativo, cada aluno acessa apenas os próprios dados.</p>
 
         <h2>Seus direitos</h2>
         <p>Você pode pedir a qualquer momento para ver, corrigir ou apagar seus dados, ou retirar seu consentimento. Basta chamar no direct do Instagram <Direct /> ou falar na recepção da sua unidade.</p>

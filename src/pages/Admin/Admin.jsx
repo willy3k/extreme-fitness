@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { MODALIDADES, PERIODOS, STATUS, UNIDADES, nomeDe } from '../../lib/dados.js';
 import { supabase } from '../../lib/supabase.js';
 
-const COLUNAS = ['Quando', 'Nome', 'WhatsApp', 'Unidade', 'Modalidade', 'Preferência', 'Mensagem', 'Origem', 'Status', ''];
+const COLUNAS = ['Quando', 'Nome', 'WhatsApp', 'Unidade', 'Modalidade', 'Preferência', 'Mensagem', 'Origem', 'Status', 'Ações'];
 const nomeUnidade = (id) => { const u = UNIDADES.find((x) => x.id === id); return u ? `${u.nome} · ${u.cidade.replace('-PE', '')}` : id || '—'; };
 const dataHora = (iso) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const whatsFormatado = (n) => { const d = n.replace(/^55/, ''); return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d; };
@@ -58,10 +58,115 @@ function Login({ aoEntrar }) {
   );
 }
 
-function Painel({ demo, sair }) {
+function CadastroAluno({ aoFechar, interessado = null, aoCriar }) {
+  const [enviando, setEnviando] = useState(false);
+  const [erro, setErro] = useState('');
+  const [senhaGerada, setSenhaGerada] = useState(null);
+  const [copiada, setCopiada] = useState(false);
+  const hoje = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+  async function cadastrar(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const dados = new FormData(form);
+    setEnviando(true);
+    setErro('');
+
+    try {
+      const { data, error } = await supabase.functions.invoke('cadastrar-aluno', {
+        body: {
+          nome: String(dados.get('nome')).trim(),
+          email: String(dados.get('email')).trim(),
+          telefone: String(dados.get('telefone')).trim(),
+          plano: String(dados.get('plano')).trim(),
+          unidade: String(dados.get('unidade')),
+          situacao: String(dados.get('situacao')),
+          matriculado_em: String(dados.get('matriculado_em')),
+          vencimento: String(dados.get('vencimento')),
+        },
+      });
+
+      if (error) {
+        let mensagem = error.message || 'Não foi possível cadastrar o aluno.';
+        if (error.context && typeof error.context.clone === 'function') {
+          const resposta = await error.context.clone().json().catch(() => null);
+          if (typeof resposta?.error === 'string') mensagem = resposta.error;
+        }
+        throw new Error(mensagem);
+      }
+      if (!data?.aluno || !data?.senhaTemporaria) throw new Error('O servidor não retornou os dados de acesso. Confira os logs da Edge Function.');
+      const avisoMatricula = interessado ? await aoCriar(interessado) : '';
+      setSenhaGerada({ ...data, avisoMatricula });
+      form.reset();
+    } catch (falha) {
+      setErro(falha.message || 'Não foi possível cadastrar o aluno.');
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  async function copiarSenha() {
+    try {
+      await navigator.clipboard.writeText(senhaGerada.senhaTemporaria);
+      setCopiada(true);
+    } catch {
+      setErro('Não foi possível copiar automaticamente. Selecione a senha exibida para copiá-la.');
+    }
+  }
+
+  if (senhaGerada) {
+    return (
+      <section className="cartao admin-aluno">
+        <h2>Aluno cadastrado</h2>
+        <p>Conta criada para <strong>{senhaGerada.aluno.nome}</strong> ({senhaGerada.aluno.email}).</p>
+        {senhaGerada.avisoMatricula && <p className="form-status falha" role="alert">{senhaGerada.avisoMatricula}</p>}
+        <p className="admin-aviso-senha">A senha temporária aparece somente nesta tela. Entregue-a ao aluno presencialmente ou por um canal seguro. Ele precisará criar uma nova senha no primeiro acesso.</p>
+        <div className="senha-temporaria"><code>{senhaGerada.senhaTemporaria}</code><button className="botao botao-pequeno botao-contorno" type="button" onClick={copiarSenha}>{copiada ? 'Copiada' : 'Copiar senha'}</button></div>
+        {erro && <p className="form-status falha" role="alert">{erro}</p>}
+        <button className="botao botao-pequeno" type="button" onClick={aoFechar}>Ocultar senha e concluir</button>
+      </section>
+    );
+  }
+
+  return (
+    <section className="cartao admin-aluno">
+      <div className="admin-aluno-topo">
+        <h2>{interessado ? `Matricular ${interessado.nome}` : 'Cadastrar novo aluno'}</h2>
+        <button className="botao botao-pequeno botao-contorno" type="button" onClick={aoFechar} disabled={enviando}>Cancelar</button>
+      </div>
+      <p>Preencha os dados da matrícula. O sistema criará uma conta com senha temporária, sem enviar e-mail.</p>
+      <p className="admin-aviso-senha">Confirme o e-mail com o aluno antes de salvar: a conta será criada como confirmada e o sistema não enviará convite.</p>
+      <form className="admin-aluno-form" onSubmit={cadastrar}>
+        <label>Nome completo<input name="nome" autoComplete="name" minLength={2} maxLength={80} defaultValue={interessado?.nome || ''} required /></label>
+        <label>E-mail de acesso<input name="email" type="email" autoComplete="email" maxLength={254} defaultValue={interessado?.email || ''} required /></label>
+        <label>WhatsApp / telefone<input name="telefone" type="tel" autoComplete="tel" placeholder="(81) 99999-9999" defaultValue={interessado?.whatsapp || ''} /></label>
+        <label>Plano<input name="plano" maxLength={80} placeholder="Mensal, anual..." required /></label>
+        <label>Unidade
+          <select name="unidade" defaultValue={interessado?.unidade || ''} required>
+            <option value="" disabled>Selecione</option>
+            {UNIDADES.map((u) => <option key={u.id} value={u.id}>{u.nome} · {u.cidade}</option>)}
+          </select>
+        </label>
+        <label>Situação
+          <select name="situacao" defaultValue="Em dia">
+            <option>Em dia</option><option>Pendente</option>
+          </select>
+        </label>
+        <label>Data de matrícula<input name="matriculado_em" type="date" defaultValue={hoje} required /></label>
+        <label>Vencimento do plano<input name="vencimento" type="date" /></label>
+        {erro && <p className="form-status falha admin-aluno-erro" role="alert">{erro}</p>}
+        <button className="botao admin-aluno-enviar" type="submit" disabled={enviando}>{enviando ? 'Cadastrando…' : 'Cadastrar e gerar acesso'}</button>
+      </form>
+    </section>
+  );
+}
+
+function Painel({ demo, sair, papel }) {
   const [lista, setLista] = useState(demo ? EXEMPLO : null);
   const [erro, setErro] = useState('');
   const [filtro, setFiltro] = useState('todos');
+  const [cadastroAluno, setCadastroAluno] = useState(false);
+  const [interessadoSelecionado, setInteressadoSelecionado] = useState(null);
 
   const carregar = useCallback(async () => {
     if (demo) return;
@@ -80,12 +185,30 @@ function Painel({ demo, sair }) {
   }
 
   async function apagar(item) {
+    if (papel !== 'admin') return;
     if (!window.confirm(`Apagar o pedido de ${item.nome}? Não dá para desfazer.`)) return;
     if (!demo) {
       const { error } = await supabase.from('interessados').delete().eq('id', item.id);
       if (error) { setErro('Não foi possível apagar.'); return; }
     }
     setLista((l) => l.filter((x) => x.id !== item.id));
+  }
+
+  async function matricularInteressado(item) {
+    try {
+      const { error } = await supabase.from('interessados').update({ status: 'matriculado' }).eq('id', item.id);
+      if (error) {
+        setErro('O aluno foi criado, mas não foi possível marcar o pedido como matriculado.');
+        return 'O cadastro foi concluído, mas o status do pedido não mudou. Atualize-o para “matriculado” manualmente.';
+      }
+      setLista((itens) => itens.map((x) => (x.id === item.id ? { ...x, status: 'matriculado' } : x)));
+      setErro('');
+      return '';
+    } catch (falha) {
+      console.error('Falha ao atualizar status do interessado após matrícula:', falha);
+      setErro('O aluno foi criado, mas não foi possível marcar o pedido como matriculado.');
+      return 'O cadastro foi concluído, mas houve uma falha ao atualizar o pedido. Confira a conexão e ajuste o status manualmente.';
+    }
   }
 
   const visiveis = useMemo(() => (lista || []).filter((l) => filtro === 'todos' || l.status === filtro), [lista, filtro]);
@@ -96,6 +219,10 @@ function Painel({ demo, sair }) {
       <div className="admin-topo">
         <h1>Interessados na aula grátis</h1>
         <div className="admin-acoes">
+          {!demo && <button className="botao botao-pequeno" type="button" onClick={() => {
+            setCadastroAluno((aberto) => !aberto);
+            setInteressadoSelecionado(null);
+          }}>{cadastroAluno ? 'Fechar cadastro' : 'Cadastrar aluno'}</button>}
           <label htmlFor="filtro" className="sr-only">Filtrar</label>
           <select id="filtro" value={filtro} onChange={(e) => setFiltro(e.target.value)}>
             <option value="todos">Todos</option>
@@ -107,6 +234,12 @@ function Painel({ demo, sair }) {
       </div>
       {demo && <p className="form-status falha">Modo demonstração: configure o Supabase (veja o LEIA-ME) para ver os pedidos de verdade.</p>}
       {erro && <p className="form-status falha" role="alert">{erro}</p>}
+      {cadastroAluno && <CadastroAluno
+        key={interessadoSelecionado?.id || 'novo'}
+        interessado={interessadoSelecionado}
+        aoCriar={matricularInteressado}
+        aoFechar={() => { setCadastroAluno(false); setInteressadoSelecionado(null); }}
+      />}
       <div className="resumo">
         <div><strong>{lista?.length ?? '…'}</strong><span>Total</span></div>
         {STATUS.map((s) => <div key={s}><strong>{contagem[s]}</strong><span>{s[0].toUpperCase() + s.slice(1)}</span></div>)}
@@ -130,7 +263,13 @@ function Painel({ demo, sair }) {
                 <select aria-label={`Status de ${item.nome}`} value={item.status} onChange={(e) => mudarStatus(item, e.target.value)}>
                   {STATUS.map((s) => <option key={s} value={s}>{s}</option>)}
                 </select>,
-                <button type="button" className="link-apagar" onClick={() => apagar(item)}>Apagar</button>,
+                papel === 'admin' &&                 <div className="admin-linha-acoes">
+                  {item.status !== 'matriculado' && <button type="button" className="botao-link" onClick={() => {
+                    setInteressadoSelecionado(item);
+                    setCadastroAluno(true);
+                  }}>Cadastrar aluno</button>}
+                  {papel === 'admin' && <button type="button" className="link-apagar" onClick={() => apagar(item)}>Apagar</button>}
+                </div>,
               ];
               return (
                 <tr key={item.id}>
@@ -151,6 +290,7 @@ export default function Admin() {
   useEffect(() => { document.title = 'Painel | Xtreme Fitness'; }, []);
   const [fase, setFase] = useState(demo ? 'painel' : 'carregando'); // carregando | login | sem-acesso | erro | painel
   const [erroAcesso, setErroAcesso] = useState('');
+  const [papel, setPapel] = useState(demo ? 'admin' : null);
 
   const conferir = useCallback(async () => {
     setFase('carregando');
@@ -159,10 +299,15 @@ export default function Admin() {
       const { data: { session }, error: erroSessao } = await supabase.auth.getSession();
       if (erroSessao) throw erroSessao;
       if (!session) { setFase('login'); return; }
-      // Só entra quem está na tabela admins (as regras do banco também barram os outros).
-      const { data, error } = await supabase.from('admins').select('user_id').eq('user_id', session.user.id).maybeSingle();
-      if (error) throw error;
-      setFase(data ? 'painel' : 'sem-acesso');
+      const [adminResult, recepcaoResult] = await Promise.all([
+        supabase.from('admins').select('user_id').eq('user_id', session.user.id).maybeSingle(),
+        supabase.from('equipe_recepcao').select('user_id').eq('user_id', session.user.id).eq('ativo', true).maybeSingle(),
+      ]);
+      if (adminResult.error) throw adminResult.error;
+      if (recepcaoResult.error) throw recepcaoResult.error;
+      const papelAtual = adminResult.data ? 'admin' : recepcaoResult.data ? 'recepcao' : null;
+      setPapel(papelAtual);
+      setFase(papelAtual ? 'painel' : 'sem-acesso');
     } catch (erro) {
       console.error('Falha ao verificar o acesso administrativo:', erro);
       const detalhe = erro instanceof Error ? erro.message : String(erro);
@@ -173,7 +318,7 @@ export default function Admin() {
 
   useEffect(() => { if (!demo) conferir(); }, [demo, conferir]);
 
-  const sair = async () => { if (!demo) await supabase.auth.signOut(); setFase(demo ? 'painel' : 'login'); };
+  const sair = async () => { if (!demo) await supabase.auth.signOut(); setPapel(demo ? 'admin' : null); setFase(demo ? 'painel' : 'login'); };
 
   return (
     <main className="admin">
@@ -194,7 +339,7 @@ export default function Admin() {
           <button className="botao botao-contorno" type="button" onClick={sair}>Sair</button>
         </section>
       )}
-      {fase === 'painel' && <Painel demo={demo} sair={sair} />}
+      {fase === 'painel' && <Painel demo={demo} sair={sair} papel={papel} />}
     </main>
   );
 }

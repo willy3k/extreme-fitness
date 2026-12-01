@@ -22,7 +22,7 @@ export async function perfil() {
   const db = cliente();
   const userId = await usuarioId();
   const [aluno, avaliacoes, treinos] = await Promise.all([
-    resultado(db.from('alunos').select('nome,plano,situacao,vencimento').eq('user_id', userId).eq('ativo', true).maybeSingle()),
+    resultado(db.from('alunos').select('nome,plano,situacao,vencimento,telefone,unidade,matriculado_em').eq('user_id', userId).eq('ativo', true).maybeSingle()),
     resultado(db.from('avaliacoes').select('data,peso,gordura,massa_magra').eq('user_id', userId).order('data', { ascending: false }).limit(12)),
     (() => {
       const agora = new Date();
