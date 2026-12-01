@@ -67,6 +67,8 @@ svg.ic { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-wid
 .botao-app:disabled { opacity: .45; cursor: not-allowed; }
 .botao-app-contorno { background: transparent; }
 .botao-app-largo { width: 100%; }
+.instalar-app { margin-top: 12px; }
+.instalar-app p { margin-top: 8px; line-height: 1.5; text-align: center; }
 
 /* Início */
 .boas-vindas { background: linear-gradient(135deg, #2a0705, var(--cartao)); }

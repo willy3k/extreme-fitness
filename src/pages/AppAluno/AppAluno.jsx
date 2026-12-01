@@ -29,6 +29,16 @@ const unidadeDe = (id) => UNIDADES.find((unidade) => unidade.id === id)?.nome ||
 const DIAS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 const Barra = ({ pct, ...resto }) => <div className="barra-progresso" {...resto}><span style={{ width: `${pct}%` }} /></div>;
 
+function BotaoInstalarApp({ instalado, onInstalar, mensagem }) {
+  if (instalado) return null;
+  return (
+    <div className="instalar-app">
+      <button type="button" className="botao-app botao-app-largo" onClick={onInstalar}>Instalar o app</button>
+      {mensagem && <p className="suave" role="status">{mensagem}</p>}
+    </div>
+  );
+}
+
 // Carrega dados de uma função assíncrona; recarrega quando "chave" muda.
 function useDados(carregar, chave) {
   const [estado, setEstado] = useState({ dados: undefined, erro: null }); // undefined = carregando
@@ -291,14 +301,8 @@ function Recordes() {
   );
 }
 
-function Perfil({ onSair }) {
+function Perfil({ onSair, instalacao }) {
   const { dados: p, erro, recarregar } = useDados(api.perfil, 'perfil');
-  const [instalar, setInstalar] = useState(null);
-  useEffect(() => {
-    const guardar = (e) => { e.preventDefault(); setInstalar(e); };
-    addEventListener('beforeinstallprompt', guardar);
-    return () => removeEventListener('beforeinstallprompt', guardar);
-  }, []);
   if (!p) return <Carregando erro={erro} recarregar={recarregar} />;
   const iniciais = p.nome.split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase();
   return (
@@ -322,7 +326,7 @@ function Perfil({ onSair }) {
           <tbody>{p.avaliacoes.length ? p.avaliacoes.map((a) => <tr key={a.data}><td>{dataCurta(a.data)}</td><td>{num(a.peso)} kg</td><td>{num(a.gordura)}%</td><td>{num(a.massaMagra)} kg</td></tr>) : <tr><td colSpan="4">Nenhuma avaliação cadastrada.</td></tr>}</tbody>
         </table>
       </section>
-      {instalar && <button type="button" className="botao-app botao-app-largo" onClick={async () => { await instalar.prompt(); setInstalar(null); }}>Instalar o app na tela inicial</button>}
+      <BotaoInstalarApp {...instalacao} />
       <button type="button" className="botao-app botao-app-contorno botao-app-largo" onClick={onSair}>Sair da conta</button>
     </>
   );
@@ -352,7 +356,7 @@ const TELAS = { inicio: 'Início', agenda: 'Agenda', treino: 'Treino', recordes:
 const ABAS = [['inicio', 'casa', 'Início'], ['agenda', 'agenda', 'Agenda'], ['treino', 'haltere', 'Treino'], ['recordes', 'trofeu', 'Recordes'], ['perfil', 'pessoa', 'Perfil']];
 const lerHash = () => { const [nome, param] = location.hash.replace(/^#\/?/, '').split('/'); return { rota: TELAS[nome] ? nome : 'inicio', param: param ? decodeURIComponent(param) : undefined }; };
 
-function AppAlunoLogado({ onSair, nome }) {
+function AppAlunoLogado({ onSair, nome, instalacao }) {
   const [{ rota, param }, setLocal] = useState(lerHash);
   const [titulo, setTitulo] = useState(TELAS[rota]);
   const [aviso, setAviso] = useState('');
@@ -373,7 +377,7 @@ function AppAlunoLogado({ onSair, nome }) {
   if (rota === 'agenda') conteudo = <Agenda key={param} {...props} />;
   else if (rota === 'treino') conteudo = <Treino {...props} />;
   else if (rota === 'recordes') conteudo = param ? <Recorde key={param} id={param} {...props} /> : <Recordes />;
-  else if (rota === 'perfil') conteudo = <Perfil onSair={onSair} />;
+  else if (rota === 'perfil') conteudo = <Perfil onSair={onSair} instalacao={instalacao} />;
   else conteudo = <Inicio avisar={setAviso} />;
 
   return (
@@ -401,7 +405,7 @@ function AppAlunoLogado({ onSair, nome }) {
   );
 }
 
-function LoginAluno({ erroInicial = '', mensagemInicial = '' }) {
+function LoginAluno({ erroInicial = '', mensagemInicial = '', instalacao }) {
   const [erro, setErro] = useState(erroInicial);
   const [mensagem, setMensagem] = useState(mensagemInicial);
   const [email, setEmail] = useState('');
@@ -457,6 +461,7 @@ function LoginAluno({ erroInicial = '', mensagemInicial = '' }) {
           <button type="submit" className="botao-app botao-app-largo" disabled={enviando}>{enviando ? 'Entrando…' : 'Entrar'}</button>
           <button type="button" className="botao-app botao-app-contorno botao-app-largo" disabled={enviando} onClick={recuperarSenha}>Primeiro acesso / esqueci a senha</button>
         </form>
+        <BotaoInstalarApp {...instalacao} />
       </section>
     </main>
   );
@@ -519,12 +524,67 @@ function NovaSenha({ aoConcluir, senhaTemporaria = false }) {
 
 export default function AppAluno() {
   const [sessao, setSessao] = useState(null);
+  const [eventoInstalacao, setEventoInstalacao] = useState(null);
+  const [instalado, setInstalado] = useState(false);
+  const [mensagemInstalacao, setMensagemInstalacao] = useState('');
   const [carregando, setCarregando] = useState(true);
   const [erroAuth, setErroAuth] = useState('');
   const [mensagemLogin, setMensagemLogin] = useState('');
   const [aluno, setAluno] = useState(undefined);
   const [erroAluno, setErroAluno] = useState('');
   const [definindoSenha, setDefinindoSenha] = useState(false);
+
+  useEffect(() => {
+    const guardarPrompt = (evento) => {
+      evento.preventDefault();
+      setEventoInstalacao(evento);
+    };
+    const confirmarInstalacao = () => {
+      setInstalado(true);
+      setEventoInstalacao(null);
+      setMensagemInstalacao('');
+    };
+    const verificarInstalado = () => {
+      const modoStandalone = window.matchMedia('(display-mode: standalone)').matches;
+      setInstalado(modoStandalone || window.navigator.standalone === true);
+    };
+    const mediaStandalone = window.matchMedia('(display-mode: standalone)');
+
+    window.addEventListener('beforeinstallprompt', guardarPrompt);
+    window.addEventListener('appinstalled', confirmarInstalacao);
+    if (mediaStandalone.addEventListener) mediaStandalone.addEventListener('change', verificarInstalado);
+    else mediaStandalone.addListener(verificarInstalado);
+    verificarInstalado();
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', guardarPrompt);
+      window.removeEventListener('appinstalled', confirmarInstalacao);
+      if (mediaStandalone.removeEventListener) mediaStandalone.removeEventListener('change', verificarInstalado);
+      else mediaStandalone.removeListener(verificarInstalado);
+    };
+  }, []);
+
+  const instalarApp = async () => {
+    if (eventoInstalacao) {
+      try {
+        await eventoInstalacao.prompt();
+        const escolha = await eventoInstalacao.userChoice;
+        setEventoInstalacao(null);
+        setMensagemInstalacao(escolha.outcome === 'accepted' ? 'Instalação iniciada.' : 'Instalação cancelada. Você pode seguir as instruções do navegador para adicionar o app à tela inicial.');
+      } catch {
+        setEventoInstalacao(null);
+        setMensagemInstalacao('Não foi possível abrir a instalação. Use o menu do navegador para adicionar o app à tela inicial.');
+      }
+      return;
+    }
+
+    const dispositivoApple = /iPad|iPhone|iPod/.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    setMensagemInstalacao(dispositivoApple
+      ? 'No iPhone ou iPad, abra esta página no Safari, toque em Compartilhar e escolha “Adicionar à Tela de Início”.'
+      : 'Abra o menu do navegador e escolha “Instalar app” ou “Adicionar à tela inicial”.');
+  };
+  const instalacao = { instalado, onInstalar: instalarApp, mensagem: mensagemInstalacao };
 
   useEffect(() => {
     if (!supabase) { setCarregando(false); return undefined; }
@@ -599,11 +659,11 @@ export default function AppAluno() {
   if (!supabase) return <main className="app app-autenticacao"><section className="cartao login-app"><h1>App indisponível</h1><p className="erro-tela">O Supabase não está configurado neste ambiente.</p></section></main>;
   if (carregando) return <main className="app app-autenticacao"><p className="carregando">Conectando…</p></main>;
   if (erroAuth) return <main className="app app-autenticacao"><section className="cartao login-app"><h1>Falha de conexão</h1><p className="erro-tela" role="alert">{erroAuth}</p><button className="botao-app botao-app-largo" type="button" onClick={() => location.reload()}>Tentar novamente</button></section></main>;
-  if (!sessao) return <LoginAluno mensagemInicial={mensagemLogin} />;
+  if (!sessao) return <LoginAluno mensagemInicial={mensagemLogin} instalacao={instalacao} />;
   const senhaTemporaria = sessao.user.app_metadata?.require_password_change === true;
   if (definindoSenha || senhaTemporaria) return <NovaSenha aoConcluir={concluirSenha} senhaTemporaria={senhaTemporaria} />;
   if (aluno === undefined) return <main className="app app-autenticacao"><p className="carregando">Verificando seu cadastro…</p></main>;
   if (erroAluno) return <main className="app app-autenticacao"><section className="cartao login-app"><h1>Falha ao carregar cadastro</h1><p className="erro-tela" role="alert">{erroAluno}</p><button className="botao-app botao-app-largo" type="button" onClick={sair}>Sair</button></section></main>;
   if (!aluno) return <main className="app app-autenticacao"><section className="cartao login-app"><h1>Acesso ainda não liberado</h1><p className="suave">Sua conta não está vinculada a um cadastro ativo de aluno. Peça à equipe da academia para concluir a liberação.</p><button className="botao-app botao-app-largo" type="button" onClick={sair}>Sair</button></section></main>;
-  return <AppAlunoLogado onSair={sair} nome={aluno.nome} />;
+  return <AppAlunoLogado onSair={sair} nome={aluno.nome} instalacao={instalacao} />;
 }
