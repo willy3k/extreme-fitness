@@ -41,7 +41,7 @@ vercel.json                rotas e cabeçalhos de segurança na Vercel
 ## 1. Supabase (banco)
 
 1. Crie um projeto em supabase.com.
-2. **SQL Editor** → cole e rode todo o `supabase/schema.sql`. Ele cria as tabelas `interessados` e `admins` e as regras de acesso.
+2. **SQL Editor** → cole e rode todo o `supabase/schema.sql`. Ele cria as tabelas `interessados` e `admins` e configura as permissões de acesso. Pode executá-lo novamente para reaplicar regras e permissões.
 3. **Authentication → Sign In / Providers**: deixe o login por e-mail ligado e **desligue "Allow new users to sign up"**, para ninguém criar conta sozinho.
 4. **Authentication → Users → Add user**: crie o usuário do dono (e-mail + senha forte). Copie o **User UID**.
 5. No **SQL Editor**, libere esse usuário no painel:

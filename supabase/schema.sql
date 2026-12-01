@@ -63,9 +63,13 @@ create policy "admin ve a si mesmo" on public.admins
   for select to authenticated using (user_id = auth.uid());
 
 -- O painel só muda o status: as outras colunas ficam travadas até para a equipe.
-revoke update on public.interessados from anon, authenticated;
+grant usage on schema public to anon, authenticated;
+revoke all on public.interessados from anon, authenticated;
+revoke all on public.admins from anon, authenticated;
+grant insert on public.interessados to anon, authenticated;
+grant select, delete on public.interessados to authenticated;
 grant update (status) on public.interessados to authenticated;
-revoke select on public.interessados from anon;
+grant select on public.admins to authenticated;
 
 -- 4) LGPD: apagar pedidos com mais de 12 meses (a política de privacidade promete isso) ------------
 create or replace function public.apagar_pedidos_antigos() returns integer

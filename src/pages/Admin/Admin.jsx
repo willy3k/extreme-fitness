@@ -165,7 +165,8 @@ export default function Admin() {
       setFase(data ? 'painel' : 'sem-acesso');
     } catch (erro) {
       console.error('Falha ao verificar o acesso administrativo:', erro);
-      setErroAcesso('Não foi possível consultar a equipe no Supabase. Confira as variáveis de ambiente e se o schema.sql foi executado no projeto correto.');
+      const detalhe = erro instanceof Error ? erro.message : String(erro);
+      setErroAcesso(`Não foi possível consultar a equipe no Supabase. Confira as variáveis de ambiente e as permissões do schema.sql. Detalhe: ${detalhe}`);
       setFase('erro');
     }
   }, []);
